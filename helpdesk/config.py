@@ -14,6 +14,19 @@ log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _load_env() -> None:
+    f = ROOT / ".env"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env()
+
+
 def _ostr(name: str, default: str) -> str:
     v = os.getenv(f"HELPDESK_{name}")
     return v if v is not None else default
@@ -50,3 +63,8 @@ TTS = _ostr("TTS", "edge").lower()           # edge | off (local MMS-TTS planned
 DB_FILE = Path(_ostr("DB", ROOT / "helpdesk.db"))
 FAQ_JSON = ROOT / "helpdesk" / "data" / "faq.json"
 PORT = _env("PORT", 8300)
+
+# --- telegram ---
+TG_TOKEN = _ostr("TG_TOKEN", "")            # @BotFather token — enables bot
+STAFF_CHAT_ID = _ostr("STAFF_CHAT_ID", "")  # staff chat/group for ticket alerts
+PUBLIC_URL = _ostr("PUBLIC_URL", "")        # e.g. tunnel URL — used in alerts

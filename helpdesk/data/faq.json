@@ -78,5 +78,13 @@
     "a_am": "የቤት ስራዎች በፖርታሉ 'የቤት ስራ' ክፍል ላይ በየትናንቱ ይለጠፋሉ። ተማሪዎች ቀጥተኛ ማስረከቢያዎችን በመስመር ላይ መስራረቅ ይችላሉ።",
     "q_en": "Where can I find homework assignments?",
     "a_en": "Homework assignments are posted daily in the portal's 'Homework' section. Students can submit completed work online."
+  },
+  {
+    "id": "ticket-6",
+    "category": "answered",
+    "q_am": "ጢናሊንክ ምንድነው ሚሰራው",
+    "a_am": "የ ኢትዮፒአ ጤና ባንድ ቦታ፣ ከ ሰለሞን",
+    "q_en": "ጢናሊንክ ምንድነው ሚሰራው",
+    "a_en": "የ ኢትዮፒአ ጤና ባንድ ቦታ፣ ከ ሰለሞን"
   }
 ]

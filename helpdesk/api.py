@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import agent, llm, stt, tickets, tts
 from .knowledge import BIZ_DIR, FaqStore, get_store, pick_tenant
+from .notify import notify_ticket
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -56,19 +57,39 @@ def _ticket(slug: str, question: str, result: dict) -> None:
     if result["escalated"]:
         result["ticket"] = tickets.create(
             slug, question, result["lang"], result["sources"])
+        notify_ticket(result["ticket"], slug, question)
+
+
+# session memory — in-memory turn buffer, keyed by client session id
+_SESSIONS: dict[str, list] = {}
+
+
+def _history(session: str | None) -> list:
+    return _SESSIONS.get(session, []) if session else []
+
+
+def _remember(session: str | None, user_msg: str, reply: str) -> None:
+    if session:
+        h = _SESSIONS.setdefault(session, [])
+        h += [{"role": "user", "content": user_msg},
+              {"role": "assistant", "content": reply}]
+        del h[:-16]  # keep last 8 turns
 
 
 @app.post("/api/chat")
 async def chat(body: ChatIn):
     slug, store = _route(body.message, body.biz)
-    result = await run_in_threadpool(agent.answer, body.message, store)
+    result = await run_in_threadpool(
+        agent.answer, body.message, store, None, _history(body.session))
     result["biz"] = slug
+    _remember(body.session, body.message, result["answer"])
     _ticket(slug, body.message, result)
     return await _with_voice(result, body.voice)
 
 
 @app.post("/api/chat/audio")
-async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto"):
+async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto",
+                     session: str | None = None):
     data = await file.read()
     heard = await run_in_threadpool(
         stt.transcribe, data,
@@ -77,9 +98,11 @@ async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto"):
         return {"transcript": "", "answer": "", "lang": "en",
                 "escalated": True, "sources": [], "audio_b64": ""}
     slug, store = _route(heard["text"], biz)
-    result = await run_in_threadpool(agent.answer, heard["text"], store)
+    result = await run_in_threadpool(
+        agent.answer, heard["text"], store, None, _history(session))
     result["transcript"] = heard["text"]
     result["biz"] = slug
+    _remember(session, heard["text"], result["answer"])
     _ticket(slug, heard["text"], result)
     return await _with_voice(result, voice)
 

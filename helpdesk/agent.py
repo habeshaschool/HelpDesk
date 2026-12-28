@@ -41,7 +41,8 @@ ESCALATE = {
 }
 
 
-def answer(user_msg: str, store: FaqStore, model: str | None = None) -> dict:
+def answer(user_msg: str, store: FaqStore, model: str | None = None,
+           history: list | None = None) -> dict:
     lang = detect_lang(user_msg)
     hits = store.search(user_msg)
 
@@ -53,8 +54,9 @@ def answer(user_msg: str, store: FaqStore, model: str | None = None) -> dict:
     messages = [{"role": "system",
                  "content": SYSTEM[lang] +
                  (f"\n\nFAQ context:\n{ctx}" if ctx else
-                  "\n\nNo matching FAQ entries were found.")},
-                {"role": "user", "content": user_msg}]
+                  "\n\nNo matching FAQ entries were found.")}]
+    messages += (history or [])[-8:]
+    messages.append({"role": "user", "content": user_msg})
 
     mdl = config.MODEL or (config.MODEL_AM if lang == "am" else config.MODEL_EN)
     try:

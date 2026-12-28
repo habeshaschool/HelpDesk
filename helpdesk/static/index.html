@@ -52,6 +52,9 @@ const log = document.getElementById('log');
 const txt = document.getElementById('txt');
 const voice = document.getElementById('voice');
 const biz = new URLSearchParams(location.search).get('biz') || 'auto';
+const session = localStorage.getItem('hd_session')
+  || (localStorage.setItem('hd_session', Math.random().toString(36).slice(2)),
+      localStorage.getItem('hd_session'));
 
 function bubble(cls, html, meta) {
   const d = document.createElement('div');
@@ -83,7 +86,7 @@ async function send(text) {
   try {
     const r = await (await fetch('/api/chat', {method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({message:text, voice:voice.checked, biz:biz})})).json();
+      body: JSON.stringify({message:text, voice:voice.checked, biz:biz, session:session})})).json();
     t.remove(); showAgent(r);
   } catch(e) { t.textContent = 'error: ' + e; }
 }
@@ -95,7 +98,7 @@ async function sendAudio(blob, mime) {
   const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'mp4' : 'webm';
   fd.append('file', blob, 'voice.' + ext);
   try {
-    const r = await (await fetch('/api/chat/audio?voice=' + voice.checked + '&biz=' + biz,
+    const r = await (await fetch('/api/chat/audio?voice=' + voice.checked + '&biz=' + biz + '&session=' + session,
       {method:'POST', body:fd})).json();
     t.remove();
     if (r.transcript) bubble('user', esc(r.transcript), 'heard');
