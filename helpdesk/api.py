@@ -9,18 +9,24 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, llm, stt, tts
-from .knowledge import FaqStore, get_store, pick_tenant
+from . import agent, llm, stt, tickets, tts
+from .knowledge import BIZ_DIR, FaqStore, get_store, pick_tenant
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent / "static"
 
+tickets.init()
 app = FastAPI(title="HelpDesk", version="0.1.0")
 
 
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/inbox", include_in_schema=False)
+def inbox():
+    return FileResponse(STATIC / "inbox.html")
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -46,11 +52,18 @@ async def _with_voice(result: dict, want_voice: bool) -> dict:
     return result
 
 
+def _ticket(slug: str, question: str, result: dict) -> None:
+    if result["escalated"]:
+        result["ticket"] = tickets.create(
+            slug, question, result["lang"], result["sources"])
+
+
 @app.post("/api/chat")
 async def chat(body: ChatIn):
     slug, store = _route(body.message, body.biz)
     result = await run_in_threadpool(agent.answer, body.message, store)
     result["biz"] = slug
+    _ticket(slug, body.message, result)
     return await _with_voice(result, body.voice)
 
 
@@ -67,6 +80,7 @@ async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto"):
     result = await run_in_threadpool(agent.answer, heard["text"], store)
     result["transcript"] = heard["text"]
     result["biz"] = slug
+    _ticket(slug, heard["text"], result)
     return await _with_voice(result, voice)
 
 
@@ -79,8 +93,37 @@ def faqs(biz: str = "default"):
 
 @app.get("/api/biz")
 def biz_list():
-    from .knowledge import BIZ_DIR
     return {"biz": sorted(p.stem for p in BIZ_DIR.glob("*.json"))}
+
+
+@app.get("/api/tenants")
+def tenants():
+    """Tenant list for the inbox filter — JSON array."""
+    return sorted(p.stem for p in BIZ_DIR.glob("*.json"))
+
+
+@app.get("/api/tickets")
+def ticket_list(biz: str = "all", status: str = "open"):
+    return tickets.list_tickets(biz if biz != "all" else None, status)
+
+
+class ResolveIn(BaseModel):
+    answer: str
+    answered_by: str = "staff"
+    add_to_faq: bool = False
+
+
+@app.post("/api/tickets/{ticket_id}/resolve")
+def ticket_resolve(ticket_id: int, body: ResolveIn):
+    t = tickets.resolve(ticket_id, body.answer, body.answered_by)
+    if not t:
+        return {"ok": False, "error": "ticket not found"}
+    if body.add_to_faq:
+        path = BIZ_DIR / f"{t['biz']}.json"
+        if not path.exists():                      # default tenant file
+            path = BIZ_DIR.parent / "faq.json" if t["biz"] == "default" else path
+        tickets.promote_to_faq(t, body.answer, path)
+    return {"ok": True}
 
 
 @app.get("/health")
