@@ -4,14 +4,27 @@ from __future__ import annotations
 import base64
 
 from fastapi import FastAPI, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from . import agent, llm, stt, tts
 from .knowledge import FaqStore
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(title="HelpDesk", version="0.1.0")
 store = FaqStore()
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 class ChatIn(BaseModel):
