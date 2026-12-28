@@ -31,7 +31,8 @@ SYSTEM = {
 }
 
 _ESCALATE_RE = re.compile(
-    r"አላውቅም|don't know|do not know|escalat|ሰው ወኪል", re.I)
+    r"አላውቅም|don't know|do not know|escalat|ሰው ወኪል"
+    r"|matching question|no matching|don't see|do not see", re.I)
 
 ESCALATE = {
     "am": "ይቅርታ፣ በዚህ ጥያቄ ላይ መልስ አላገኘሁም። ጥያቄዎን ለሰው ወኪል አስተላልፌዋለሁ።",
@@ -62,14 +63,17 @@ def answer(user_msg: str, store: FaqStore, model: str | None = None) -> dict:
         log.exception("llm call failed")
         reply = ""
 
-    # small models sometimes decline despite a matching FAQ — nudge once
+    # small models sometimes decline despite a matching FAQ — retry once
+    # with ONLY the best entry so the model can't echo meta-commentary
     if hits and reply and _ESCALATE_RE.search(reply):
-        messages.append({"role": "assistant", "content": reply})
-        messages.append({"role": "user", "content":
-            "እውነታው መረጃ ከጥያቄው ጋር ይዛመዳል — እባክዎ ከእውነታው መልስ ይስጡ። / "
-            "The FAQ context does cover this — answer from it."})
+        f = hits[0]
+        retry = [{"role": "system", "content": SYSTEM[lang]},
+                 {"role": "user", "content":
+                  f"Question: {user_msg}\n\n"
+                  f"Fact: {f.a_am if lang == 'am' else f.a_en}\n\n"
+                  f"Answer the question using only the fact. Same language."}]
         try:
-            reply = llm.chat(messages, model=mdl).strip()
+            reply = llm.chat(retry, model=mdl).strip()
         except Exception:
             reply = ""
 
