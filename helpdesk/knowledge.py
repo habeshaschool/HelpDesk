@@ -6,11 +6,10 @@ tokenize fine on whitespace+punctuation. Embedding-based retrieval
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 
-from . import config
+from . import config, store as _store
 
 _WS = re.compile(r"[^\w\u1200-\u137F]+")
 
@@ -53,12 +52,10 @@ class Faq:
 
 
 class FaqStore:
-    def __init__(self, path=None):
-        self.faqs: list[Faq] = []
-        p = path or config.FAQ_JSON
-        if p.exists():
-            for row in json.loads(p.read_text(encoding="utf-8")):
-                self.faqs.append(Faq(**row))
+    def __init__(self, rows: list[dict]):
+        self.faqs: list[Faq] = [Faq(**{k: r.get(k, "") for k in
+            ("id", "category", "q_am", "a_am", "q_en", "a_en")})
+            for r in rows]
 
     def _score(self, query: str):
         q = _tokens(query)
@@ -77,20 +74,19 @@ class FaqStore:
         self.faqs.append(faq)
 
 
-BIZ_DIR = config.ROOT / "helpdesk" / "data" / "biz"
-_stores: dict[str, tuple[FaqStore, float]] = {}
+_stores: dict[str, tuple[FaqStore, int]] = {}
 
 
 def get_store(biz: str | None) -> FaqStore:
-    """Per-tenant FAQ store — data/biz/<slug>.json, falling back to the
-    default faq.json. Reloads when the file's mtime changes, so tenants
-    can update their knowledge without a restart."""
+    """Per-tenant FAQ store from the DB — reloads when the org's
+    faq_version bumps (any add/edit/delete), so org admins can update
+    their agent's knowledge without a restart."""
     slug = (biz or "default").strip().lower()
-    p = BIZ_DIR / f"{slug}.json"
-    p = p if p.exists() else config.FAQ_JSON
-    mtime = p.stat().st_mtime
-    if slug not in _stores or _stores[slug][1] != mtime:
-        _stores[slug] = (FaqStore(p), mtime)
+    if slug not in _store.orgs():
+        slug = "default"
+    v = _store.faq_version(slug)
+    if slug not in _stores or _stores[slug][1] != v:
+        _stores[slug] = (FaqStore(_store.faq_rows(slug)), v)
     return _stores[slug][0]
 
 
@@ -98,8 +94,10 @@ def pick_tenant(query: str) -> tuple[str, FaqStore]:
     """Auto-route: whichever tenant's knowledge best matches the query
     wins. Used when biz='auto' — no tenant specified."""
     best_slug, best_score = "default", get_store(None).best_score(query)
-    for p in BIZ_DIR.glob("*.json"):
-        s = get_store(p.stem).best_score(query)
+    for slug in _store.orgs():
+        if slug == "default":
+            continue
+        s = get_store(slug).best_score(query)
         if s >= best_score and s > 0:   # ties favor a real tenant over
-            best_slug, best_score = p.stem, s   # the generic default
+            best_slug, best_score = slug, s   # the generic default
     return best_slug, get_store(best_slug)

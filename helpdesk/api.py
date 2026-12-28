@@ -1,22 +1,23 @@
-"""FastAPI surface — text chat, voice chat, health, FAQ listing."""
+"""FastAPI surface — chat/voice, auth, org admin, tickets, health."""
 from __future__ import annotations
 
 import base64
 
-from fastapi import FastAPI, UploadFile
+from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, llm, stt, tickets, tts
-from .knowledge import BIZ_DIR, FaqStore, get_store, pick_tenant
+from . import agent, llm, store, stt, tickets, tts
+from .knowledge import FaqStore, get_store, pick_tenant
 from .notify import notify_ticket
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent / "static"
 
 tickets.init()
+store.init()
 app = FastAPI(title="HelpDesk", version="0.1.0")
 
 
@@ -28,6 +29,74 @@ def index():
 @app.get("/inbox", include_in_schema=False)
 def inbox():
     return FileResponse(STATIC / "inbox.html")
+
+
+@app.get("/org", include_in_schema=False)
+def org_page():
+    return FileResponse(STATIC / "org.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# ---------- auth ----------
+
+class AuthIn(BaseModel):
+    email: str
+    password: str
+    org_slug: str | None = None   # signup: existing org to join
+    org_name: str | None = None   # signup: create this org
+
+
+def _me(request: Request) -> dict | None:
+    return store.user_for(request.cookies.get("hd_session"))
+
+
+def _require(request: Request) -> dict:
+    u = _me(request)
+    if not u or not u["org_slug"]:
+        raise HTTPException(401, "sign in with an org first — /org")
+    return u
+
+
+@app.post("/api/signup")
+def signup(body: AuthIn, response: Response):
+    org = body.org_slug
+    if body.org_name:  # register a new org alongside the account
+        slug = (body.org_slug or
+                body.org_name.lower().replace(" ", "-"))[:40]
+        if not store.create_org(slug, body.org_name):
+            raise HTTPException(400, "org slug taken or invalid")
+        org = slug
+    u = store.signup(body.email, body.password, org)
+    if not u:
+        raise HTTPException(409, "email already registered")
+    token = store.login(body.email, body.password)
+    response.set_cookie("hd_session", token, httponly=True,
+                        samesite="lax")
+    return u
+
+
+@app.post("/api/login")
+def login(body: AuthIn, response: Response):
+    token = store.login(body.email, body.password)
+    if not token:
+        raise HTTPException(401, "bad email or password")
+    response.set_cookie("hd_session", token, httponly=True,
+                        samesite="lax")
+    return store.user_for(token)
+
+
+@app.post("/api/logout")
+def do_logout(request: Request, response: Response):
+    store.logout(request.cookies.get("hd_session", ""))
+    response.delete_cookie("hd_session")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(request: Request):
+    return _me(request) or {"email": None}
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -109,25 +178,51 @@ async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto",
 
 @app.get("/api/faqs")
 def faqs(biz: str = "default"):
-    store = get_store(biz)
+    s = get_store(biz)
     return [{"id": f.id, "category": f.category,
-             "q_am": f.q_am, "q_en": f.q_en} for f in store.faqs]
+             "q_am": f.q_am, "q_en": f.q_en} for f in s.faqs]
 
 
 @app.get("/api/biz")
-def biz_list():
-    return {"biz": sorted(p.stem for p in BIZ_DIR.glob("*.json"))}
-
-
 @app.get("/api/tenants")
 def tenants():
-    """Tenant list for the inbox filter — JSON array."""
-    return sorted(p.stem for p in BIZ_DIR.glob("*.json"))
+    return {"biz": store.orgs()}
+
+
+# ---------- org admin (teach your own agent) ----------
+
+class FaqIn(BaseModel):
+    id: str | None = None
+    category: str = ""
+    q_am: str = ""
+    a_am: str = ""
+    q_en: str = ""
+    a_en: str = ""
+
+
+@app.get("/api/org/faqs")
+def org_faqs(request: Request):
+    u = _require(request)
+    return store.faq_rows(u["org_slug"])
+
+
+@app.post("/api/org/faqs")
+def org_faq_add(request: Request, body: FaqIn):
+    u = _require(request)
+    fid = store.add_faq(u["org_slug"], body.model_dump())
+    return {"ok": True, "id": fid}
+
+
+@app.delete("/api/org/faqs/{faq_id}")
+def org_faq_del(request: Request, faq_id: str):
+    u = _require(request)
+    return {"ok": store.delete_faq(u["org_slug"], faq_id)}
 
 
 @app.get("/api/tickets")
-def ticket_list(biz: str = "all", status: str = "open"):
-    return tickets.list_tickets(biz if biz != "all" else None, status)
+def ticket_list(request: Request, status: str = "open"):
+    u = _require(request)
+    return tickets.list_tickets(u["org_slug"], status)
 
 
 class ResolveIn(BaseModel):
@@ -137,15 +232,17 @@ class ResolveIn(BaseModel):
 
 
 @app.post("/api/tickets/{ticket_id}/resolve")
-def ticket_resolve(ticket_id: int, body: ResolveIn):
-    t = tickets.resolve(ticket_id, body.answer, body.answered_by)
+def ticket_resolve(request: Request, ticket_id: int, body: ResolveIn):
+    u = _require(request)
+    t = tickets.resolve(ticket_id, body.answer,
+                        body.answered_by or u["email"])
     if not t:
         return {"ok": False, "error": "ticket not found"}
     if body.add_to_faq:
-        path = BIZ_DIR / f"{t['biz']}.json"
-        if not path.exists():                      # default tenant file
-            path = BIZ_DIR.parent / "faq.json" if t["biz"] == "default" else path
-        tickets.promote_to_faq(t, body.answer, path)
+        store.add_faq(t["biz"], {
+            "id": f"ticket-{ticket_id}", "category": "answered",
+            "q_am": t["question"], "a_am": body.answer,
+            "q_en": t["question"], "a_en": body.answer})
     return {"ok": True}
 
 

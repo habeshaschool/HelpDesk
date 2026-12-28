@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HelpDesk — My Organization</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:"Segoe UI",system-ui,sans-serif; background:#f0f4f8; min-height:100vh; }
+header { background:linear-gradient(135deg,#065f46,#059669); color:#fff; padding:14px 20px;
+  display:flex; justify-content:space-between; align-items:center; }
+header h1 { font-size:20px; } header a { color:#d1fae5; font-size:13px; }
+.wrap { max-width:760px; margin:24px auto; padding:0 16px; }
+.card { background:#fff; border-radius:12px; padding:18px; margin-bottom:16px;
+  box-shadow:0 1px 3px rgba(0,0,0,.08); }
+h2 { font-size:16px; margin-bottom:12px; color:#0f172a; }
+input, textarea { width:100%; padding:9px 10px; border:1px solid #cbd5e1;
+  border-radius:8px; font-size:14px; margin-bottom:8px; }
+textarea { min-height:56px; resize:vertical; }
+button { padding:8px 16px; border:none; border-radius:8px; cursor:pointer;
+  font-size:14px; background:#059669; color:#fff; }
+button.sec { background:#64748b; }
+button.del { background:#dc2626; padding:4px 10px; font-size:12px; }
+.row { display:flex; gap:8px; }
+.row input { flex:1; }
+.faq { border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:8px; }
+.faq .h { display:flex; justify-content:space-between; align-items:center; }
+.faq .q { font-weight:600; font-size:14px; }
+.faq .a { font-size:13px; color:#475569; margin-top:4px; }
+.faq .cat { font-size:11px; color:#818cf8; }
+.msg { font-size:13px; margin:8px 0; }
+.err { color:#dc2626; } .ok { color:#059669; }
+.hidden { display:none; }
+.nav { display:flex; gap:12px; font-size:13px; }
+.nav a { color:#d1fae5; }
+</style></head><body>
+<header>
+  <h1>እርጅናዎ · My Organization</h1>
+  <div class="nav">
+    <a href="/inbox">🎫 Inbox</a>
+    <a href="/" target="_blank">Chat UI</a>
+    <a href="#" id="who" onclick="logout();return false"></a>
+  </div>
+</header>
+<div class="wrap">
+
+  <div id="authCard" class="card hidden">
+    <h2>Sign in / Create account</h2>
+    <input id="email" type="email" placeholder="email@org.com">
+    <input id="pw" type="password" placeholder="password (min 6)">
+    <input id="orgName" placeholder="New organization name (only to create one)">
+    <div class="msg" id="authMsg"></div>
+    <div class="row">
+      <button onclick="login()">Sign in</button>
+      <button class="sec" onclick="signup()">Create account</button>
+    </div>
+    <p class="msg" style="color:#64748b;margin-top:10px">
+      To join an existing org instead, leave the org field blank and ask its
+      owner — invite flow lands later.</p>
+  </div>
+
+  <div id="orgCard" class="card hidden">
+    <h2>🏢 <span id="orgSlug"></span> — knowledge base</h2>
+    <p class="msg" style="color:#64748b">
+      Each entry is a Q&amp;A pair your agent answers from. Add in Amharic,
+      English, or both — retrieval works on whatever's written.</p>
+    <input id="fCat" placeholder="category (e.g. pricing) — optional">
+    <input id="fQAm" placeholder="ጥያቄ (Amharic question)">
+    <textarea id="fAAm" placeholder="መልስ (Amharic answer)"></textarea>
+    <input id="fQEn" placeholder="English question">
+    <textarea id="fAEn" placeholder="English answer"></textarea>
+    <div class="msg" id="faqMsg"></div>
+    <button onclick="addFaq()">+ Add FAQ</button>
+  </div>
+
+  <div id="listCard" class="card hidden">
+    <h2 id="faqCount"></h2>
+    <div id="faqList"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+async function api(url, method, body) {
+  const r = await fetch(url, {method: method || 'GET',
+    headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401) { showAuth(); throw new Error('auth'); }
+  return r.json();
+}
+
+function showAuth() {
+  $('authCard').classList.remove('hidden');
+  $('orgCard').classList.add('hidden');
+  $('listCard').classList.add('hidden');
+}
+function showOrg(u) {
+  $('authCard').classList.add('hidden');
+  $('orgCard').classList.remove('hidden');
+  $('listCard').classList.remove('hidden');
+  $('orgSlug').textContent = u.org_slug;
+  $('who').textContent = u.email + ' · sign out';
+  loadFaqs();
+}
+
+async function signup() {
+  $('authMsg').textContent = '';
+  const body = {email: $('email').value, password: $('pw').value};
+  if ($('orgName').value.trim()) body.org_name = $('orgName').value.trim();
+  const r = await fetch('/api/signup', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) { $('authMsg').textContent = d.detail || 'failed'; $('authMsg').className='msg err'; return; }
+  init();
+}
+async function login() {
+  const r = await fetch('/api/login', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email: $('email').value, password: $('pw').value})});
+  const d = await r.json();
+  if (!r.ok) { $('authMsg').textContent = d.detail || 'failed'; $('authMsg').className='msg err'; return; }
+  init();
+}
+async function logout() { await api('/api/logout', 'POST'); location.reload(); }
+
+async function loadFaqs() {
+  const rows = await api('/api/org/faqs');
+  $('faqCount').textContent = rows.length + ' FAQ(s)';
+  $('faqList').innerHTML = '';
+  rows.forEach(f => {
+    const d = document.createElement('div');
+    d.className = 'faq';
+    d.innerHTML = '<div class="h"><div><span class="cat">' + (f.category||'') + '</span>' +
+      '<div class="q"></div></div>' +
+      '<button class="del" onclick="del(\'' + f.id + '\')">✕</button></div>' +
+      '<div class="a"></div>';
+    d.querySelector('.q').textContent = f.q_am || f.q_en;
+    d.querySelector('.a').textContent = (f.a_am || f.a_en || '').slice(0, 160);
+    $('faqList').appendChild(d);
+  });
+}
+
+async function addFaq() {
+  const body = {category: $('fCat').value, q_am: $('fQAm').value,
+    a_am: $('fAAm').value, q_en: $('fQEn').value, a_en: $('fAEn').value};
+  if (!body.q_am && !body.q_en) { $('faqMsg').textContent = 'need a question'; return; }
+  await api('/api/org/faqs', 'POST', body);
+  ['fCat','fQAm','fAAm','fQEn','fAEn'].forEach(i => $(i).value = '');
+  $('faqMsg').textContent = 'added — agent knows it immediately';
+  $('faqMsg').className = 'msg ok';
+  loadFaqs();
+}
+async function del(id) {
+  if (!confirm('delete ' + id + '?')) return;
+  await api('/api/org/faqs/' + id, 'DELETE');
+  loadFaqs();
+}
+
+async function init() {
+  const me = await fetch('/api/me').then(r => r.json());
+  if (me.email && me.org_slug) showOrg(me); else showAuth();
+}
+init();
+</script></body></html>

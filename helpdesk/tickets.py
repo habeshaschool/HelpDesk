@@ -71,19 +71,8 @@ def resolve(ticket_id: int, answer: str, answered_by: str) -> dict | None:
         return _rows([row])[0]
 
 
-def promote_to_faq(ticket: dict, answer: str, biz_faq_path: Path) -> None:
-    """Turn a staff answer into a new FAQ entry for the tenant — the
-    agent's flywheel. Missing translation is filled with the given
-    text so retrieval tokens exist in the asked language."""
-    faqs = json.loads(biz_faq_path.read_text(encoding="utf-8")) \
-        if biz_faq_path.exists() else []
-    faqs.append({
-        "id": f"ticket-{ticket['id']}",
-        "category": "answered",
-        "q_am": ticket["question"],
-        "a_am": answer,
-        "q_en": ticket["question"],
-        "a_en": answer,
-    })
-    biz_faq_path.write_text(
-        json.dumps(faqs, ensure_ascii=False, indent=2), encoding="utf-8")
+def get(ticket_id: int) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM tickets WHERE id=?",
+                      (ticket_id,)).fetchone()
+        return _rows([r])[0] if r else None

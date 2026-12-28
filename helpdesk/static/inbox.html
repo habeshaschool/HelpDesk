@@ -26,28 +26,26 @@ textarea { width:100%; padding:8px; border:1px solid #cbd5e1; border-radius:8px;
 </style></head><body>
 <header><h1>Staff Inbox — ሰራተኛ</h1><p>Escalated questions waiting for a human answer</p></header>
 <div class="filters">
-  <select id="bizSel"><option value="all">All tenants</option></select>
   <select id="statusSel"><option value="open">Open</option><option value="resolved">Resolved</option></select>
   <button onclick="load()">Refresh</button>
+  <a href="/org" style="font-size:13px">org admin →</a>
   <span id="count" style="font-size:13px;color:#64748b"></span>
 </div>
 <div class="list" id="list"></div>
 <script>
 async function api(url, opts) {
   const r = await fetch(url, opts);
+  if (r.status === 401) {
+    document.getElementById('list').innerHTML =
+      '<div class="empty">Sign in at <a href="/org">/org</a> first — tickets are scoped to your organization.</div>';
+    throw new Error('auth');
+  }
   return r.json();
 }
-async function init() {
-  const bizs = await api('/api/tenants');
-  const sel = document.getElementById('bizSel');
-  bizs.forEach(b => { const o = document.createElement('option');
-    o.value = b; o.textContent = '🏢 ' + b; sel.appendChild(o); });
-  load();
-}
+async function init() { load(); }
 async function load() {
-  const biz = document.getElementById('bizSel').value;
   const status = document.getElementById('statusSel').value;
-  const rows = await api('/api/tickets?biz=' + biz + '&status=' + status);
+  const rows = await api('/api/tickets?status=' + status);
   document.getElementById('count').textContent = rows.length + ' ticket(s)';
   const list = document.getElementById('list');
   list.innerHTML = rows.length ? '' : '<div class="empty">No ' + status + ' tickets</div>';
@@ -79,7 +77,6 @@ async function resolve(id, toFaq) {
     body: JSON.stringify({ answer: a, answered_by: 'staff', add_to_faq: toFaq }) });
   load();
 }
-document.getElementById('bizSel').onchange = load;
 document.getElementById('statusSel').onchange = load;
 init();
 </script></body></html>
