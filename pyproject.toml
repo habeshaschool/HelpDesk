@@ -16,8 +16,10 @@ dependencies = [
     "av<13",            # faster-whisper 1.2 calls the removed metadata_errors kwarg
     "onnxruntime==1.20.1",  # 1.32 segfaults on import (win32/py3.12)
     "transformers>=4.45",   # feature extractor only — no torch needed
+    "huggingface_hub>=0.24",  # stt.py: hf_hub_download for HOHE onnx model
     "edge-tts>=7",
-    "nvidia-cudnn-cu12",    # whisper GPU path; harmless on cpu-only boxes
+    "pypdf>=5",           # teach/file endpoint: PDF text extraction
+    "nvidia-cudnn-cu12",  # whisper GPU path; harmless on cpu-only boxes
     "nvidia-cublas-cu12",
 ]
 
@@ -31,4 +33,4 @@ helpdesk = "helpdesk.cli:main"
 include = ["helpdesk*"]
 
 [tool.setuptools.package-data]
-helpdesk = ["data/*.json"]
+helpdesk = ["static/*.html"]

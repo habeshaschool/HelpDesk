@@ -1,3 +1,5 @@
+import json
+
 from helpdesk.knowledge import Faq, FaqStore
 
 
@@ -11,7 +13,7 @@ def make_store(tmp_path):
        "a_am":"ይቀየራል።","q_en":"Password reset?",
        "a_en":"Use forgot password."}
     ]""", encoding="utf-8")
-    return FaqStore(p)
+    return FaqStore(json.loads(p.read_text(encoding="utf-8")))
 
 
 def test_loads_and_searches(tmp_path):

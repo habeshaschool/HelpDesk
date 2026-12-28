@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from . import config, store as _store
 
@@ -34,6 +35,51 @@ def _tokens(text: str) -> frozenset:
     return frozenset(t for t in _WS.split(text.lower()) if keep(t))
 
 
+# Ethiopic → rough Latin, so ኳሊቲቦርድ ≈ qualityboard can fuzzy-match.
+# Codepoint arithmetic: series base = cp & ~7, vowel = cp - base.
+_VOW = ("a", "u", "i", "a", "e", "", "o", "wa")
+_CONS = {
+    0x1200: "h",  0x1208: "l",  0x1210: "h",  0x1218: "m",
+    0x1220: "s",  0x1228: "r",  0x1230: "s",  0x1238: "sh",
+    0x1240: "q",  0x1248: "kw", 0x1250: "b",  0x1258: "v",
+    0x1260: "t",  0x1268: "ch", 0x1270: "h",  0x1278: "hw",
+    0x1280: "n",  0x1288: "ny", 0x1290: "a",  0x1298: "k",
+    0x12A0: "kw", 0x12A8: "h",  0x12C8: "w",  0x12D0: "a",
+    0x12D8: "z",  0x12E0: "zh", 0x12E8: "y",  0x12F0: "d",
+    0x1300: "j",  0x1308: "g",  0x1310: "gw", 0x1320: "t",
+    0x1328: "ch", 0x1330: "p",  0x1338: "ts", 0x1340: "ts",
+    0x1348: "f",  0x1350: "p",
+}
+
+
+def _romanize(text: str) -> str:
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        if 0x1200 <= cp <= 0x137F:
+            base = cp & ~7
+            out.append(_CONS.get(base, "") + _VOW[cp - base])
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _rtokens(text: str) -> frozenset:
+    """Romanized tokens — one Latin script for both languages."""
+    return frozenset(_romanize(t) for t in _tokens(text))
+
+
+def _match(q: str, faq_rt: frozenset) -> bool:
+    """Query token matches a FAQ token exactly, or fuzzily when it's a
+    long word (names transliterate differently: kwalitibord≈qualityboard)."""
+    if q in faq_rt:
+        return True
+    if len(q) < 4:
+        return False
+    return any(SequenceMatcher(None, q, t).ratio() >= 0.8 for t in faq_rt
+               if len(t) >= 4)
+
+
 @dataclass
 class Faq:
     id: str
@@ -42,13 +88,22 @@ class Faq:
     a_am: str
     q_en: str
     a_en: str
-    _tokens: frozenset = frozenset()
+    _q_rtokens: frozenset = frozenset()
+    _all_rtokens: frozenset = frozenset()
 
-    def tokens(self) -> frozenset:
-        if not self._tokens:
+    def q_rtokens(self) -> frozenset:
+        """Question-side tokens — matching these says the user asked
+        this question, not just mentioned a word in the answer."""
+        if not self._q_rtokens:
+            text = f"{self.q_am} {self.q_en} {self.category}"
+            object.__setattr__(self, "_q_rtokens", _rtokens(text))
+        return self._q_rtokens
+
+    def rtokens(self) -> frozenset:
+        if not self._all_rtokens:
             text = f"{self.q_am} {self.a_am} {self.q_en} {self.a_en} {self.category}"
-            object.__setattr__(self, "_tokens", _tokens(text))
-        return self._tokens
+            object.__setattr__(self, "_all_rtokens", _rtokens(text))
+        return self._all_rtokens
 
 
 class FaqStore:
@@ -58,9 +113,13 @@ class FaqStore:
             for r in rows]
 
     def _score(self, query: str):
-        q = _tokens(query)
+        q = _rtokens(query)
+        # question-side matches weigh 2× — a hit on the question itself
+        # is stronger signal than a shared word in the answer body
         return sorted(
-            ((len(q & f.tokens()), f) for f in self.faqs),
+            ((sum(2 if _match(t, f.q_rtokens())
+                  else (1 if _match(t, f.rtokens()) else 0)
+              for t in q), f) for f in self.faqs),
             key=lambda x: -x[0])
 
     def search(self, query: str, k: int | None = None) -> list[Faq]:

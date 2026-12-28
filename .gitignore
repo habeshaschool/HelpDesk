@@ -3,5 +3,7 @@ __pycache__/
 .env
 *.db
 *.gguf
+*.log
+backup_*.json
 .venv/
 dist/

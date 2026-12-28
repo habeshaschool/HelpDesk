@@ -61,7 +61,6 @@ TTS = _ostr("TTS", "edge").lower()           # edge | off (local MMS-TTS planned
 
 # --- storage / serving ---
 DB_FILE = Path(_ostr("DB", ROOT / "helpdesk.db"))
-FAQ_JSON = ROOT / "helpdesk" / "data" / "faq.json"
 PORT = _env("PORT", 8300)
 
 # --- telegram ---

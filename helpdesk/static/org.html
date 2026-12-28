@@ -19,6 +19,11 @@ button { padding:8px 16px; border:none; border-radius:8px; cursor:pointer;
   font-size:14px; background:#059669; color:#fff; }
 button.sec { background:#64748b; }
 button.del { background:#dc2626; padding:4px 10px; font-size:12px; }
+button.edt { background:#059669; padding:4px 10px; font-size:12px; }
+button, a, [onclick] { opacity:.82; transition:opacity .15s; }
+button:hover, a:hover, [onclick]:hover { opacity:1; }
+button.del, button.edt { opacity:.4; }
+button.del:hover, button.edt:hover { opacity:1; }
 .row { display:flex; gap:8px; }
 .row input { flex:1; }
 .faq { border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; margin-bottom:8px; }
@@ -33,7 +38,7 @@ button.del { background:#dc2626; padding:4px 10px; font-size:12px; }
 .nav a { color:#d1fae5; }
 </style></head><body>
 <header>
-  <h1>እርጅናዎ · My Organization</h1>
+  <h1>ድርጅት · My Organization</h1>
   <div class="nav">
     <a href="/inbox">🎫 Inbox</a>
     <a href="/" target="_blank">Chat UI</a>
@@ -43,36 +48,87 @@ button.del { background:#dc2626; padding:4px 10px; font-size:12px; }
 <div class="wrap">
 
   <div id="authCard" class="card hidden">
-    <h2>Sign in / Create account</h2>
-    <input id="email" type="email" placeholder="email@org.com">
-    <input id="pw" type="password" placeholder="password (min 6)">
-    <input id="orgName" placeholder="New organization name (only to create one)">
-    <div class="msg" id="authMsg"></div>
-    <div class="row">
-      <button onclick="login()">Sign in</button>
-      <button class="sec" onclick="signup()">Create account</button>
+    <div class="row" style="gap:0;border-bottom:1px solid #e2e8f0;margin-bottom:14px">
+      <button id="tabIn" class="sec" onclick="authTab('in')"
+        style="background:none;border:none;border-radius:0;padding:8px 14px;
+        border-bottom:2px solid #059669;color:#059669;
+        font-weight:600">Sign in</button>
+      <button id="tabUp" class="sec" onclick="authTab('up')"
+        style="background:none;border:none;border-radius:0;padding:8px 14px;
+        border-bottom:2px solid transparent;
+        color:#64748b">Create account</button>
     </div>
-    <p class="msg" style="color:#64748b;margin-top:10px">
-      To join an existing org instead, leave the org field blank and ask its
-      owner — invite flow lands later.</p>
+    <h2 id="authTitle">Sign in</h2>
+    <div class="row" style="align-items:center">
+      <span style="padding:9px 10px;background:#e2e8f0;border-radius:8px;
+        font-weight:600;white-space:nowrap">+251</span>
+      <input id="phone" inputmode="tel" placeholder="9XX XXX XXX"
+             style="margin-bottom:0">
+    </div>
+    <input id="pw" type="password" placeholder="password (min 6)">
+    <input id="pw2" type="password" class="hidden"
+      placeholder="confirm password">
+    <div class="msg" id="authMsg"></div>
+    <button id="authGo" onclick="authGo()">Sign in</button>
+    <p class="msg" style="text-align:center">
+      <a id="authSwitch" href="#" onclick="authTab(authMode==='in'?'up':'in');return false"
+        style="color:#059669">New here? Create an account →</a></p>
   </div>
 
-  <div id="orgCard" class="card hidden">
-    <h2>🏢 <span id="orgSlug"></span> — knowledge base</h2>
-    <p class="msg" style="color:#64748b">
-      Each entry is a Q&amp;A pair your agent answers from. Add in Amharic,
-      English, or both — retrieval works on whatever's written.</p>
-    <input id="fCat" placeholder="category (e.g. pricing) — optional">
-    <input id="fQAm" placeholder="ጥያቄ (Amharic question)">
-    <textarea id="fAAm" placeholder="መልስ (Amharic answer)"></textarea>
-    <input id="fQEn" placeholder="English question">
-    <textarea id="fAEn" placeholder="English answer"></textarea>
-    <div class="msg" id="faqMsg"></div>
-    <button onclick="addFaq()">+ Add FAQ</button>
+  <div id="codeCard" class="card hidden">
+    <h2>Check your phone</h2>
+    <p class="msg" style="color:#64748b">We sent a 6-digit verification code to
+      <b id="codePhone"></b>. Enter it below.</p>
+    <input id="code" placeholder="000000" maxlength="6" style="text-align:center;font-size:20px;letter-spacing:6px">
+    <div class="msg" id="codeMsg"></div>
+    <div class="row">
+      <button onclick="verify()">Verify</button>
+      <button class="sec" onclick="resend()">Resend code</button>
+    </div>
   </div>
 
-  <div id="listCard" class="card hidden">
-    <h2 id="faqCount"></h2>
+  <div id="createOrgCard" class="card hidden">
+    <h2>Create your organization</h2>
+    <p class="msg" style="color:#64748b">This becomes your agent's tenant —
+      its FAQs and tickets live under it.</p>
+    <input id="orgName" placeholder="Organization name (e.g. Selam Taxi)">
+    <input id="orgSlug" placeholder="slug (optional, e.g. selam-taxi)">
+    <div class="msg" id="orgMsg"></div>
+    <button onclick="createOrg()">Create</button>
+  </div>
+
+  <div id="teachCard" class="card hidden">
+    <h2 style="position:sticky;top:0;background:#fff;padding:8px 0;
+      margin-top:0;z-index:5">📚 <span id="orgTitle"></span> — teach your agent</h2>
+    <p class="msg" style="color:#64748b;font-size:11px;margin:4px 0">
+      Chat with the teaching agent — paste your business info, drop a
+      link or a file, and answer its questions. It shows every step,
+      stages FAQ drafts for your review, and saves nothing until you
+      apply.</p>
+    <div id="teachLog" style="max-height:340px;overflow-y:auto;
+      border:1px solid #e2e8f0;border-radius:10px;padding:12px;
+      background:#f8fafc"></div>
+    <div id="staged"></div>
+    <div class="row" style="align-items:flex-end;margin-top:10px">
+      <textarea id="teachIn" rows="2" style="flex:1;min-width:220px;margin-bottom:0"
+        placeholder="Tell the agent about your business — or answer its questions…"></textarea>
+      <button onclick="teachSend()">Send</button>
+    </div>
+    <input type="file" id="teachFile" accept=".txt,.md,.csv,.pdf"
+      style="display:none" onchange="extractFile(this)">
+    <div class="row">
+      <button class="sec" onclick="showUrl()">🔗 Teach from link</button>
+      <button class="sec" onclick="$('teachFile').click()">📎 Teach from file</button>
+    </div>
+    <div id="teachUrlRow" class="row hidden">
+      <input id="teachUrl" placeholder="your website link: https://…"
+        style="flex:1;min-width:220px"
+        onkeydown="if(event.key==='Enter')extractUrl()">
+      <button class="sec" onclick="extractUrl()">Go</button>
+    </div>
+
+    <hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0">
+    <h2 id="faqCount" style="font-size:16px"></h2>
     <div id="faqList"></div>
   </div>
 </div>
@@ -86,76 +142,412 @@ async function api(url, method, body) {
   return r.json();
 }
 
-function showAuth() {
-  $('authCard').classList.remove('hidden');
-  $('orgCard').classList.add('hidden');
-  $('listCard').classList.add('hidden');
+function show(id) {
+  ['authCard','codeCard','createOrgCard','teachCard'].forEach(
+    c => $(c).classList.toggle('hidden', c !== id));
 }
 function showOrg(u) {
-  $('authCard').classList.add('hidden');
-  $('orgCard').classList.remove('hidden');
-  $('listCard').classList.remove('hidden');
-  $('orgSlug').textContent = u.org_slug;
-  $('who').textContent = u.email + ' · sign out';
+  show('teachCard');
+  $('orgTitle').textContent = u.org_slug;
+  $('who').textContent = u.phone + ' · sign out';
   loadFaqs();
+  if (!$('teachLog').children.length) {
+    agentSay(`ሰላም! I'm the ${u.org_slug} teaching agent. ` +
+      'Tell me about your business — paste a description, drop a ' +
+      'link or a file — and I\'ll draft your knowledge base, then ' +
+      'ask about anything important that\'s missing. ' +
+      'ስለ ድርጅትዎ ይንገሩኝ — በአማርኛም ይሆናል።');
+  }
 }
+function showCode(p, devCode) {
+  show('codeCard');
+  $('codePhone').textContent = p;
+  if (devCode) { $('code').value = devCode;
+    $('codeMsg').textContent = 'dev mode — code prefilled (no SMS provider configured)'; }
+}
+
+let authMode = 'in';
+function authTab(m) {
+  authMode = m;
+  const on = 'background:none;border:none;border-radius:0;padding:8px 14px;border-bottom:2px solid #059669;color:#059669;font-weight:600';
+  const off = 'background:none;border:none;border-radius:0;padding:8px 14px;border-bottom:2px solid transparent;color:#64748b';
+  $('tabIn').style.cssText = m === 'in' ? on : off;
+  $('tabUp').style.cssText = m === 'up' ? on : off;
+  $('pw2').classList.toggle('hidden', m === 'in');
+  $('authTitle').textContent = m === 'in' ? 'Sign in' : 'Create account';
+  $('authGo').textContent = m === 'in' ? 'Sign in' : 'Create account';
+  $('authSwitch').textContent = m === 'in'
+    ? 'New here? Create an account →'
+    : '← Already registered? Sign in';
+  $('authMsg').textContent = '';
+}
+function authGo() { authMode === 'in' ? login() : signup(); }
 
 async function signup() {
   $('authMsg').textContent = '';
-  const body = {email: $('email').value, password: $('pw').value};
-  if ($('orgName').value.trim()) body.org_name = $('orgName').value.trim();
   const r = await fetch('/api/signup', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({phone: $('phone').value,
+      password: $('pw').value, confirm: $('pw2').value || null})});
   const d = await r.json();
   if (!r.ok) { $('authMsg').textContent = d.detail || 'failed'; $('authMsg').className='msg err'; return; }
+  showCode($('phone').value, d.dev_code);
+}
+async function verify() {
+  const r = await fetch('/api/verify', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({phone: $('codePhone').textContent, code: $('code').value})});
+  const d = await r.json();
+  if (!r.ok) { $('codeMsg').textContent = d.detail || 'failed'; $('codeMsg').className='msg err'; return; }
   init();
+}
+async function resend() {
+  const r = await fetch('/api/resend', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({phone: $('codePhone').textContent})});
+  const d = await r.json();
+  $('codeMsg').textContent = d.dev_code ? 'new code: ' + d.dev_code
+    : (r.ok ? 'code sent' : (d.detail || 'failed'));
 }
 async function login() {
   const r = await fetch('/api/login', {method:'POST',
     headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({email: $('email').value, password: $('pw').value})});
+    body: JSON.stringify({phone: $('phone').value, password: $('pw').value})});
   const d = await r.json();
-  if (!r.ok) { $('authMsg').textContent = d.detail || 'failed'; $('authMsg').className='msg err'; return; }
+  if (!r.ok) {
+    if (r.status === 403) { resend(); showCode($('phone').value, d.dev_code); return; }
+    $('authMsg').textContent = d.detail || 'failed'; $('authMsg').className='msg err'; return; }
   init();
+}
+async function createOrg() {
+  $('orgMsg').textContent = ''; $('orgMsg').className = 'msg';
+  try {
+    const r = await fetch('/api/org/create', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name: $('orgName').value,
+        slug: $('orgSlug').value || null})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const det = d.detail;
+      if (det && det.msg) {
+        let t = det.msg;
+        if (det.similar && det.similar.length)
+          t += ' Found: ' + det.similar.map(s => s.slug).join(', ');
+        $('orgMsg').textContent = t;
+      } else {
+        $('orgMsg').textContent =
+          (typeof det === 'string' ? det : 'failed (' + r.status + ')');
+      }
+      $('orgMsg').className = 'msg err';
+      return;
+    }
+    init();
+  } catch (e) {
+    $('orgMsg').textContent = 'network error — ' + e.message;
+    $('orgMsg').className = 'msg err';
+  }
 }
 async function logout() { await api('/api/logout', 'POST'); location.reload(); }
 
+const knownFaqs = new Set();
+const faqRows = {};
 async function loadFaqs() {
   const rows = await api('/api/org/faqs');
+  knownFaqs.clear();
+  rows.forEach(f => knownFaqs.add((f.q_en || f.q_am || '').trim().toLowerCase()));
   $('faqCount').textContent = rows.length + ' FAQ(s)';
   $('faqList').innerHTML = '';
   rows.forEach(f => {
+    faqRows[f.id] = f;
     const d = document.createElement('div');
     d.className = 'faq';
     d.innerHTML = '<div class="h"><div><span class="cat">' + (f.category||'') + '</span>' +
       '<div class="q"></div></div>' +
-      '<button class="del" onclick="del(\'' + f.id + '\')">✕</button></div>' +
+      '<div><button class="edt" title="edit" onclick="editFaq(\'' + f.id + '\',this)">✎</button>' +
+      '<button class="del" onclick="del(\'' + f.id + '\')">✕</button></div></div>' +
       '<div class="a"></div>';
     d.querySelector('.q').textContent = f.q_am || f.q_en;
     d.querySelector('.a').textContent = (f.a_am || f.a_en || '').slice(0, 160);
     $('faqList').appendChild(d);
   });
 }
-
-async function addFaq() {
-  const body = {category: $('fCat').value, q_am: $('fQAm').value,
-    a_am: $('fAAm').value, q_en: $('fQEn').value, a_en: $('fAEn').value};
-  if (!body.q_am && !body.q_en) { $('faqMsg').textContent = 'need a question'; return; }
-  await api('/api/org/faqs', 'POST', body);
-  ['fCat','fQAm','fAAm','fQEn','fAEn'].forEach(i => $(i).value = '');
-  $('faqMsg').textContent = 'added — agent knows it immediately';
-  $('faqMsg').className = 'msg ok';
+function editFaq(id, btn) {
+  const f = faqRows[id], card = btn.closest('.faq');
+  card.innerHTML = '';
+  const fld = (tag, cls, ph, val) => {
+    const el = document.createElement(tag);
+    el.className = cls; el.placeholder = ph; el.value = val || '';
+    return el;
+  };
+  const row = document.createElement('div');
+  row.className = 'row';
+  const save = document.createElement('button');
+  save.textContent = '💾 Save';
+  save.onclick = () => saveFaq(id, save);
+  const cancel = document.createElement('button');
+  cancel.className = 'sec'; cancel.textContent = 'Cancel';
+  cancel.onclick = loadFaqs;
+  row.append(save, cancel);
+  card.append(
+    fld('input', 'ecat', 'category', f.category),
+    fld('input', 'eqam', 'ጥያቄ', f.q_am),
+    fld('textarea', 'eaam', 'መልስ', f.a_am),
+    fld('input', 'eqen', 'English question', f.q_en),
+    fld('textarea', 'eaen', 'English answer', f.a_en),
+    row);
+}
+async function saveFaq(id, btn) {
+  const c = btn.closest('.faq');
+  await api('/api/org/faqs/' + id, 'PUT', {
+    category: c.querySelector('.ecat').value,
+    q_am: c.querySelector('.eqam').value,
+    a_am: c.querySelector('.eaam').value,
+    q_en: c.querySelector('.eqen').value,
+    a_en: c.querySelector('.eaen').value});
+  agentSay('Updated — the agent has the corrected version now.');
   loadFaqs();
 }
+
+// --- teach agent session — TribalPilot-style conversational intake ---
+let staged = [], teachSource = 'teach', docBuffer = '', pendingQ = [],
+    lastMissing = [];
+
+function _msg(text, cls, pre) {
+  const d = document.createElement('div');
+  d.style.cssText = cls;
+  d.textContent = text;
+  $('teachLog').appendChild(d);
+  $('teachLog').scrollTop = $('teachLog').scrollHeight;
+  return d;
+}
+const BUBBLE = 'border-radius:12px;padding:6px 10px;margin:4px 0;max-width:85%;font-size:12px;white-space:pre-wrap';
+function userSay(t) { _msg(t, BUBBLE + ';margin-left:auto;background:#059669;color:#fff'); }
+function agentSay(t) { _msg(t, BUBBLE + ';margin-right:auto;background:#fff;border:1px solid #e2e8f0'); }
+function stepSay(t) {
+  return _msg(t, 'color:#94a3b8;font-size:12px;font-style:italic;margin:3px 0');
+}
+
+let _stepEl = null, _stepTimer = null, _stepIdx = 0;
+const STEPS = ['📖 reading your input…', '🧠 extracting FAQ facts…',
+               '🔍 checking what\'s already covered…'];
+function startSteps() {
+  _stepIdx = 0;
+  _stepEl = stepSay(STEPS[0]);
+  _stepTimer = setInterval(() => {
+    _stepIdx = (_stepIdx + 1) % STEPS.length;
+    _stepEl.textContent = STEPS[_stepIdx];
+  }, 2500);
+}
+function stopSteps() {
+  clearInterval(_stepTimer);
+  if (_stepEl) _stepEl.remove();
+  _stepEl = null;
+}
+
+function teachDone(d, source) {
+  stopSteps();
+  if (d.detail) { agentSay('⚠ ' + d.detail); return; }
+  teachSource = source;
+  const seen = new Set(staged.map(f => (f.q_en || f.q_am).toLowerCase()));
+  let added = 0, known = 0;
+  (d.staged || []).forEach(f => {
+    const k = (f.q_en || f.q_am).trim().toLowerCase();
+    if (knownFaqs.has(k)) { known++; return; }
+    if (!seen.has(k)) { seen.add(k); staged.push(f); added++; }
+  });
+  renderStaged();
+  agentSay(added
+    ? `Drafted ${added} new FAQ${added > 1 ? 's' : ''} — review below and Apply when ready.`
+    : known
+      ? `I already know all ${known} of those — nothing new to draft.`
+      : 'I read it, but found no new facts to draft.');
+  pendingQ = d.missing || [];
+  lastMissing = pendingQ.slice();
+  pendingQ.forEach(m => agentSay(
+    '❓ ' + (m.q_am ? m.q_am + ' / ' : '') + m.q_en));
+  if (pendingQ.length)
+    agentSay('Answer in chat, any language — I\'ll fold your answers into the knowledge.');
+}
+
+async function runTeach() {
+  startSteps();
+  try {
+    const r = await fetch('/api/org/teach', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: docBuffer})});
+    teachDone(await r.json(), teachSource);
+  } catch (e) {
+    stopSteps();
+    agentSay('⚠ network error — ' + e.message);
+  }
+}
+
+const META_Q = /miss|gap|cover|left|remain|what else|anything|ጎድለ|ጎደለ|ተረፈ|ያለቀ/i;
+const IS_Q = t => t.length < 200 && (
+  t.endsWith('?') || META_Q.test(t) ||
+  /do you|have you|did you|what|where|when|who|how|ስለ|ምን|የት|መቼ|እንዴት|አለህ|አለክ|አለዎት/i.test(t));
+
+async function askAgent(t) {
+  try {
+    const d = await api('/api/org/teach/ask', 'POST', {question: t});
+    if (d.hits && d.hits.length) {
+      agentSay('Yes — here\'s what I have:');
+      d.hits.forEach(h => agentSay(
+        'Q: ' + (h.q_am || h.q_en) + '\nA: ' + (h.a_am || h.a_en)));
+    } else {
+      agentSay('I don\'t have that yet — tell me and I\'ll learn it.');
+      const open = pendingQ.length ? pendingQ : lastMissing;
+      if (open.length) {
+        agentSay('I\'m also still missing:');
+        open.forEach(m => agentSay(
+          '❓ ' + (m.q_am ? m.q_am + ' / ' : '') + m.q_en));
+      }
+    }
+  } catch (e) {
+    agentSay('⚠ ' + e.message);
+  }
+}
+
+function answerGaps() {
+  const open = pendingQ.length ? pendingQ : lastMissing;
+  if (open.length) {
+    agentSay('You could still teach me:');
+    open.forEach(m => agentSay(
+      '❓ ' + (m.q_am ? m.q_am + ' / ' : '') + m.q_en));
+    agentSay('Answer in chat and I\'ll fold it in.');
+  } else {
+    agentSay('Coverage looks complete — services, hours, location, ' +
+      'contact, pricing, payment and service area are all covered. ' +
+      'Teach me more detail anytime, or try the chat page to test me.');
+  }
+}
+
+function teachSend() {
+  const t = $('teachIn').value.trim();
+  if (!t) return;
+  $('teachIn').value = '';
+  userSay(t);
+  // 1. answering one of the agent's pending interview questions
+  if (pendingQ.length && t.length < 300) {
+    const q = pendingQ.shift();
+    docBuffer += `\nQ: ${q.q_en || q.q_am}\nA: ${t}\n`;
+    if (pendingQ.length) {
+      agentSay('Recorded ✔ Next — ' +
+        (pendingQ[0].q_am ? pendingQ[0].q_am + ' / ' : '') +
+        pendingQ[0].q_en);
+    } else {
+      agentSay('Recorded ✔ That covers my questions — re-analyzing…');
+      runTeach();
+    }
+    return;
+  }
+  // 2. meta-question about coverage ("did I miss anything?")
+  if (t.length < 80 && META_Q.test(t)) { answerGaps(); return; }
+  // 3. a question about my knowledge ("do you have my address?")
+  if (IS_Q(t)) { askAgent(t); return; }
+  // 4. otherwise: new source content → extract
+  docBuffer += '\n' + t + '\n';
+  runTeach();
+}
+
+function showUrl() {
+  $('teachUrlRow').classList.remove('hidden');
+  $('teachUrl').focus();
+}
+async function extractUrl() {
+  const url = $('teachUrl').value.trim();
+  if (!url) return;
+  $('teachUrl').value = '';
+  $('teachUrlRow').classList.add('hidden');
+  userSay('🔗 ' + url);
+  startSteps();
+  try {
+    const r = await fetch('/api/org/teach/url', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url})});
+    const d = await r.json();
+    if (d.chars) agentSay(`Fetched the page — ${d.chars} chars.`);
+    teachDone(d, 'url:' + url.slice(0, 80));
+  } catch (e) {
+    stopSteps();
+    agentSay('⚠ network error — ' + e.message);
+  }
+}
+
+async function extractFile(inp) {
+  if (!inp.files[0]) return;
+  userSay('📎 ' + inp.files[0].name);
+  const fd = new FormData();
+  fd.append('file', inp.files[0]);
+  inp.value = '';
+  startSteps();
+  try {
+    const r = await fetch('/api/org/teach/file', {method: 'POST', body: fd});
+    const d = await r.json();
+    if (d.chars) agentSay(`Read the file — ${d.chars} chars.`);
+    teachDone(d, 'file:' + (fd.get('file').name || ''));
+  } catch (e) {
+    stopSteps();
+    agentSay('⚠ network error — ' + e.message);
+  }
+}
+
+function renderStaged() {
+  const box = $('staged');
+  box.innerHTML = '';
+  if (!staged.length) return;
+  const h = document.createElement('p');
+  h.className = 'msg';
+  h.style.color = '#b45309';
+  h.textContent = staged.length + ' draft(s) — review, ✕ to drop, then apply:';
+  box.appendChild(h);
+  staged.forEach((f, i) => {
+    const d = document.createElement('div');
+    d.className = 'faq';
+    d.innerHTML = '<div class="h"><div><span class="cat">' + (f.category||'') + '</span>' +
+      '<div class="q"></div></div>' +
+      '<button class="del" onclick="staged.splice(' + i + ',1);renderStaged()">✕</button></div>' +
+      '<div class="a"></div>';
+    d.querySelector('.q').textContent = 'Q: ' + (f.q_am || f.q_en);
+    d.querySelector('.a').textContent = 'A: ' + ((f.a_am || f.a_en) || '').slice(0,140);
+    box.appendChild(d);
+  });
+  const b = document.createElement('button');
+  b.textContent = '✓ Apply all ' + staged.length;
+  b.style.marginTop = '8px';
+  b.onclick = applyStaged;
+  box.appendChild(b);
+}
+async function applyStaged() {
+  const box = $('staged'), n = staged.length;
+  box.innerHTML = '<p class="msg">⏳ applying ' + n + ' FAQs…</p>';
+  try {
+    const d = await api('/api/org/faqs/bulk', 'POST',
+      {faqs: staged, source: teachSource});
+    staged = [];
+    const skipped = d.skipped_dupes ? ` (${d.skipped_dupes} already known, skipped)` : '';
+    box.innerHTML = '<p class="msg" style="color:#059669;font-weight:600">' +
+      '✓ ' + d.added + ' FAQs applied' + skipped + '</p>';
+    agentSay(`Applied ${d.added} FAQs` +
+      (d.skipped_dupes ? `, skipped ${d.skipped_dupes} I already knew` : '') +
+      ' — teach me more anytime.');
+    loadFaqs();
+  } catch (e) {
+    renderStaged();
+    agentSay('⚠ apply failed — ' + e.message);
+  }
+}
 async function del(id) {
-  if (!confirm('delete ' + id + '?')) return;
+  if (!confirm('Delete this FAQ? The agent will forget it.')) return;
   await api('/api/org/faqs/' + id, 'DELETE');
   loadFaqs();
 }
 
 async function init() {
   const me = await fetch('/api/me').then(r => r.json());
-  if (me.email && me.org_slug) showOrg(me); else showAuth();
+  if (me.phone && me.org_slug) showOrg(me);
+  else if (me.phone) show('createOrgCard');
+  else show('authCard');
 }
 init();
 </script></body></html>
