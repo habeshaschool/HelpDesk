@@ -13,8 +13,18 @@ question → detect script (Ge'ez → Amharic model, Latin → English model)
           never invent policy
 ```
 
-The Amharic model is `amharic` in Ollama — built from
+Voice in/out too:
+
+```
+voice note → STT → same pipeline → text answer + spoken Amharic reply
+  STT: hohe-asr-amharic (ONNX, CPU) — stock whisper can't write Ethiopic
+  TTS: edge-tts am-ET-MekdesNeural (cloud; local MMS-TTS planned for prod)
+```
+
+The Amharic LLM is `amharic` in Ollama — built from
 `abdukuzi45/Kuzi-Qwen3.5-4B-Amharic-SFT` (GGUF Q4_K_M, ~2.8 GB).
+`POST /api/chat/audio` accepts any audio upload; `voice=true` on
+`/api/chat` adds `audio_b64` (mp3) to the response.
 
 ## Run
 

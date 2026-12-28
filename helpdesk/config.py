@@ -42,6 +42,10 @@ MAX_TOKENS = _env("MAX_TOKENS", 600)
 TEMPERATURE = _env("TEMPERATURE", 0.3, float)
 LLM_TIMEOUT = _env("LLM_TIMEOUT", 120, float)
 
+# --- voice ---
+WHISPER = _ostr("WHISPER", "small")          # faster-whisper size; large-v3 = best Amharic
+TTS = _ostr("TTS", "edge").lower()           # edge | off (local MMS-TTS planned)
+
 # --- storage / serving ---
 DB_FILE = Path(_ostr("DB", ROOT / "helpdesk.db"))
 FAQ_JSON = ROOT / "helpdesk" / "data" / "faq.json"

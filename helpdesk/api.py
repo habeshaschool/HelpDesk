@@ -1,10 +1,13 @@
-"""FastAPI surface — one chat endpoint + health + FAQ listing."""
+"""FastAPI surface — text chat, voice chat, health, FAQ listing."""
 from __future__ import annotations
 
-from fastapi import FastAPI
-from pydantic import BaseModel
+import base64
 
-from . import agent, llm
+from fastapi import FastAPI, UploadFile
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from . import agent, llm, stt, tts
 from .knowledge import FaqStore
 
 app = FastAPI(title="HelpDesk", version="0.1.0")
@@ -13,12 +16,35 @@ store = FaqStore()
 
 class ChatIn(BaseModel):
     message: str
+    voice: bool = False
     session: str | None = None  # reserved: session memory lands later
 
 
+async def _with_voice(result: dict, want_voice: bool) -> dict:
+    if want_voice:
+        mp3 = await tts.synthesize_async(result["answer"], result["lang"])
+        result["audio_b64"] = base64.b64encode(mp3).decode() if mp3 else ""
+    return result
+
+
 @app.post("/api/chat")
-def chat(body: ChatIn):
-    return agent.answer(body.message, store)
+async def chat(body: ChatIn):
+    result = await run_in_threadpool(agent.answer, body.message, store)
+    return await _with_voice(result, body.voice)
+
+
+@app.post("/api/chat/audio")
+async def chat_audio(file: UploadFile, voice: bool = True):
+    data = await file.read()
+    heard = await run_in_threadpool(
+        stt.transcribe, data,
+        "." + (file.filename or "ogg").rsplit(".", 1)[-1])
+    if not heard["text"]:
+        return {"transcript": "", "answer": "", "lang": "en",
+                "escalated": True, "sources": [], "audio_b64": ""}
+    result = await run_in_threadpool(agent.answer, heard["text"], store)
+    result["transcript"] = heard["text"]
+    return await _with_voice(result, voice)
 
 
 @app.get("/api/faqs")
