@@ -14,6 +14,26 @@ from . import config
 
 _WS = re.compile(r"[^\w\u1200-\u137F]+")
 
+# question scaffolding, not topical content — excluded from retrieval
+# scoring so phrasing doesn't beat subject matter
+_STOP = frozenset("""
+    እንዴት እችላለሁ እችላለሁ እፈልጋለሁ ምንድን ነው ናት ነው ምን እንደ ነህ ነሽ አለ አለው
+    ለምን ለማግኘት እወዳለሁ ይሆን እሆናለሁ እወዳለሁ እወዳለሁ
+    how do i can you what is the a an to for of is it my me i
+    """.split())
+
+
+def _tokens(text: str) -> frozenset:
+    def keep(t: str) -> bool:
+        if t in _STOP:
+            return False
+        if len(t) > 2:
+            return True
+        # 2-char tokens are common words in Amharic (ቤት, ሥራ, ጤፍ) but
+        # noise in Latin — keep them only when Ethiopic
+        return len(t) == 2 and any("\u1200" <= c <= "\u137f" for c in t)
+    return frozenset(t for t in _WS.split(text.lower()) if keep(t))
+
 
 @dataclass
 class Faq:
@@ -28,8 +48,7 @@ class Faq:
     def tokens(self) -> frozenset:
         if not self._tokens:
             text = f"{self.q_am} {self.a_am} {self.q_en} {self.a_en} {self.category}"
-            object.__setattr__(self, "_tokens",
-                               frozenset(t for t in _WS.split(text.lower()) if len(t) > 2))
+            object.__setattr__(self, "_tokens", _tokens(text))
         return self._tokens
 
 
@@ -42,7 +61,7 @@ class FaqStore:
                 self.faqs.append(Faq(**row))
 
     def _score(self, query: str):
-        q = frozenset(t for t in _WS.split(query.lower()) if len(t) > 2)
+        q = _tokens(query)
         return sorted(
             ((len(q & f.tokens()), f) for f in self.faqs),
             key=lambda x: -x[0])
@@ -81,6 +100,6 @@ def pick_tenant(query: str) -> tuple[str, FaqStore]:
     best_slug, best_score = "default", get_store(None).best_score(query)
     for p in BIZ_DIR.glob("*.json"):
         s = get_store(p.stem).best_score(query)
-        if s > best_score:
-            best_slug, best_score = p.stem, s
+        if s >= best_score and s > 0:   # ties favor a real tenant over
+            best_slug, best_score = p.stem, s   # the generic default
     return best_slug, get_store(best_slug)
