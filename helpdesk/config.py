@@ -37,7 +37,7 @@ MODEL_EN = _ostr("MODEL_EN", "llama3.1:8b")
 MODEL = os.getenv("HELPDESK_MODEL")  # if set, one model serves both languages
 
 # --- retrieval / generation budgets ---
-CTX_FAQ = _env("CTX_FAQ", 6)          # FAQ entries injected into prompt
+CTX_FAQ = _env("CTX_FAQ", 3)          # FAQ entries injected into prompt
 MAX_TOKENS = _env("MAX_TOKENS", 600)
 TEMPERATURE = _env("TEMPERATURE", 0.3, float)
 LLM_TIMEOUT = _env("LLM_TIMEOUT", 120, float)

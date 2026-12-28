@@ -41,12 +41,46 @@ class FaqStore:
             for row in json.loads(p.read_text(encoding="utf-8")):
                 self.faqs.append(Faq(**row))
 
-    def search(self, query: str, k: int | None = None) -> list[Faq]:
+    def _score(self, query: str):
         q = frozenset(t for t in _WS.split(query.lower()) if len(t) > 2)
-        scored = sorted(
+        return sorted(
             ((len(q & f.tokens()), f) for f in self.faqs),
             key=lambda x: -x[0])
-        return [f for s, f in scored if s > 0][:k or config.CTX_FAQ]
+
+    def search(self, query: str, k: int | None = None) -> list[Faq]:
+        return [f for s, f in self._score(query) if s > 0][:k or config.CTX_FAQ]
+
+    def best_score(self, query: str) -> int:
+        scored = self._score(query)
+        return scored[0][0] if scored else 0
 
     def add(self, faq: Faq):
         self.faqs.append(faq)
+
+
+BIZ_DIR = config.ROOT / "helpdesk" / "data" / "biz"
+_stores: dict[str, tuple[FaqStore, float]] = {}
+
+
+def get_store(biz: str | None) -> FaqStore:
+    """Per-tenant FAQ store — data/biz/<slug>.json, falling back to the
+    default faq.json. Reloads when the file's mtime changes, so tenants
+    can update their knowledge without a restart."""
+    slug = (biz or "default").strip().lower()
+    p = BIZ_DIR / f"{slug}.json"
+    p = p if p.exists() else config.FAQ_JSON
+    mtime = p.stat().st_mtime
+    if slug not in _stores or _stores[slug][1] != mtime:
+        _stores[slug] = (FaqStore(p), mtime)
+    return _stores[slug][0]
+
+
+def pick_tenant(query: str) -> tuple[str, FaqStore]:
+    """Auto-route: whichever tenant's knowledge best matches the query
+    wins. Used when biz='auto' — no tenant specified."""
+    best_slug, best_score = "default", get_store(None).best_score(query)
+    for p in BIZ_DIR.glob("*.json"):
+        s = get_store(p.stem).best_score(query)
+        if s > best_score:
+            best_slug, best_score = p.stem, s
+    return best_slug, get_store(best_slug)

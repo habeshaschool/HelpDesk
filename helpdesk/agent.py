@@ -7,6 +7,7 @@ inventing policy.
 from __future__ import annotations
 
 import logging
+import re
 
 from . import config, llm
 from .detect import detect_lang
@@ -17,7 +18,8 @@ log = logging.getLogger(__name__)
 SYSTEM = {
     "am": (
         "አንተ የሀገር በቂ የደንበኞች ድጋፍ ረዳት ነህ። ከታች ካለው እውነታ መረጃ ብቻ መልስ ስጥ። "
-        "መልሱን ካላወቅህ 'አላውቅም — ለሰው ወኪል አስተላልፋለሁ' በል። "
+        "እውነታው ከጥያቄው ጋር የሚዛመድ ከሆነ መልስ ስጥ — አትምል 'አላውቅም'። "
+        "እውነታው ሙሉ በሙሉ ካልተዛመደ ብቻ 'አላውቅም — ለሰው ወኪል አስተላልፋለሁ' በል። "
         "አጭር፣ ግልጽ እና ትሑት መልስ ስጥ። መልስህ ሁሌ በአማርኛ ይሁን።"
     ),
     "en": (
@@ -27,6 +29,9 @@ SYSTEM = {
         "Be short, clear, and polite. Always answer in the user's language."
     ),
 }
+
+_ESCALATE_RE = re.compile(
+    r"አላውቅም|don't know|do not know|escalat|ሰው ወኪል", re.I)
 
 ESCALATE = {
     "am": "ይቅርታ፣ በዚህ ጥያቄ ላይ መልስ አላገኘሁም። ጥያቄዎን ለሰው ወኪል አስተላልፌዋለሁ።",
@@ -57,7 +62,18 @@ def answer(user_msg: str, store: FaqStore, model: str | None = None) -> dict:
         log.exception("llm call failed")
         reply = ""
 
-    escalated = not hits or not reply
+    # small models sometimes decline despite a matching FAQ — nudge once
+    if hits and reply and _ESCALATE_RE.search(reply):
+        messages.append({"role": "assistant", "content": reply})
+        messages.append({"role": "user", "content":
+            "እውነታው መረጃ ከጥያቄው ጋር ይዛመዳል — እባክዎ ከእውነታው መልስ ይስጡ። / "
+            "The FAQ context does cover this — answer from it."})
+        try:
+            reply = llm.chat(messages, model=mdl).strip()
+        except Exception:
+            reply = ""
+
+    escalated = not hits or not reply or bool(_ESCALATE_RE.search(reply))
     if not reply:
         # small models occasionally emit nothing — one retry, then escalate
         try:

@@ -51,6 +51,7 @@
 const log = document.getElementById('log');
 const txt = document.getElementById('txt');
 const voice = document.getElementById('voice');
+const biz = new URLSearchParams(location.search).get('biz') || 'auto';
 
 function bubble(cls, html, meta) {
   const d = document.createElement('div');
@@ -62,7 +63,8 @@ function bubble(cls, html, meta) {
 const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 
 function showAgent(r) {
-  const meta = [r.lang === 'am' ? 'አማርኛ' : 'English',
+  const meta = [r.biz && r.biz !== 'default' ? '🏢 ' + r.biz : '',
+                r.lang === 'am' ? 'አማርኛ' : 'English',
                 r.escalated ? '→ human agent' : '',
                 (r.sources||[]).length ? 'ℹ ' + r.sources.join(', ') : ''].filter(Boolean).join(' · ');
   const b = bubble('agent' + (r.escalated ? ' escalated' : ''), esc(r.answer), meta);
@@ -81,7 +83,7 @@ async function send(text) {
   try {
     const r = await (await fetch('/api/chat', {method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({message:text, voice:voice.checked})})).json();
+      body: JSON.stringify({message:text, voice:voice.checked, biz:biz})})).json();
     t.remove(); showAgent(r);
   } catch(e) { t.textContent = 'error: ' + e; }
 }
@@ -93,7 +95,7 @@ async function sendAudio(blob, mime) {
   const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'mp4' : 'webm';
   fd.append('file', blob, 'voice.' + ext);
   try {
-    const r = await (await fetch('/api/chat/audio?voice=' + voice.checked,
+    const r = await (await fetch('/api/chat/audio?voice=' + voice.checked + '&biz=' + biz,
       {method:'POST', body:fd})).json();
     t.remove();
     if (r.transcript) bubble('user', esc(r.transcript), 'heard');
