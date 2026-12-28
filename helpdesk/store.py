@@ -61,6 +61,10 @@ def init() -> None:
                       "source TEXT DEFAULT 'manual'")
         except sqlite3.OperationalError:
             pass
+        try:
+            c.execute("ALTER TABLE faqs ADD COLUMN emb BLOB")
+        except sqlite3.OperationalError:
+            pass
         c.execute("""CREATE TABLE IF NOT EXISTS faq_version (
             org_slug TEXT PRIMARY KEY, v INTEGER)""")
     _seed()
@@ -245,8 +249,36 @@ def logout(token: str) -> None:
 def faq_rows(org_slug: str) -> list[dict]:
     with _conn() as c:
         return [dict(r) for r in c.execute(
-            "SELECT id,category,q_am,a_am,q_en,a_en,source FROM faqs"
+            "SELECT id,category,q_am,a_am,q_en,a_en,source,emb FROM faqs"
             " WHERE org_slug=? ORDER BY id", (org_slug,)).fetchall()]
+
+
+def faq_text(f: dict) -> str:
+    return " | ".join(t for t in
+                      (f.get("q_en"), f.get("q_am"),
+                       f.get("a_en"), f.get("a_am"),
+                       f.get("category")) if t)
+
+
+def backfill_embeddings(org_slug: str) -> int:
+    """Embed faqs lacking a vector — runs once per org after upgrade,
+    then only when a row's emb is missing (e.g. old restore)."""
+    from . import embed as _emb
+    with _conn() as c:
+        rows = c.execute("SELECT id,category,q_am,a_am,q_en,a_en FROM faqs"
+                         " WHERE org_slug=? AND emb IS NULL",
+                         (org_slug,)).fetchall()
+    done = 0
+    for r in rows:
+        vec = _emb.embed(faq_text(dict(zip(
+            ("id", "category", "q_am", "a_am", "q_en", "a_en"), r))))
+        if vec is None:
+            break
+        with _conn() as c:
+            c.execute("UPDATE faqs SET emb=? WHERE id=? AND org_slug=?",
+                      (_emb.pack(vec), r[0], org_slug))
+        done += 1
+    return done
 
 
 def faq_version(org_slug: str) -> int:
@@ -264,13 +296,16 @@ def _bump(c, org_slug: str) -> None:
 
 def add_faq(org_slug: str, faq: dict, source: str = "manual") -> str:
     fid = faq.get("id") or f"f-{secrets.token_hex(4)}"
+    from . import embed as _emb
+    vec = _emb.embed(faq_text(faq))
     with _conn() as c:
         c.execute(
-            "INSERT OR REPLACE INTO faqs VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO faqs (id,org_slug,category,q_am,a_am,"
+            "q_en,a_en,updated,source,emb) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (fid, org_slug, faq.get("category", ""),
              faq.get("q_am", ""), faq.get("a_am", ""),
              faq.get("q_en", ""), faq.get("a_en", ""), time.time(),
-             source))
+             source, _emb.pack(vec) if vec else None))
         _bump(c, org_slug)
     return fid
 

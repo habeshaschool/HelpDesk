@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from . import config, store as _store
+from . import config, embed as _embed, store as _store
 
 _WS = re.compile(r"[^\w\u1200-\u137F]+")
 
@@ -88,8 +88,15 @@ class Faq:
     a_am: str
     q_en: str
     a_en: str
+    emb: bytes | None = None
     _q_rtokens: frozenset = frozenset()
     _all_rtokens: frozenset = frozenset()
+    _vec: list | None = None
+
+    def vec(self) -> list | None:
+        if self._vec is None and self.emb:
+            object.__setattr__(self, "_vec", _embed.unpack(self.emb))
+        return self._vec
 
     def q_rtokens(self) -> frozenset:
         """Question-side tokens — matching these says the user asked
@@ -109,25 +116,39 @@ class Faq:
 class FaqStore:
     def __init__(self, rows: list[dict]):
         self.faqs: list[Faq] = [Faq(**{k: r.get(k, "") for k in
-            ("id", "category", "q_am", "a_am", "q_en", "a_en")})
-            for r in rows]
+            ("id", "category", "q_am", "a_am", "q_en", "a_en")},
+            emb=r.get("emb")) for r in rows]
 
-    def _score(self, query: str):
+    def _score(self, query: str) -> tuple[list, bool]:
+        """Returns (scored_rows, semantic?) — semantic when the embedder
+        is up so callers can pick the right score threshold."""
         q = _rtokens(query)
-        # question-side matches weigh 2× — a hit on the question itself
-        # is stronger signal than a shared word in the answer body
-        return sorted(
-            ((sum(2 if _match(t, f.q_rtokens())
-                  else (1 if _match(t, f.rtokens()) else 0)
-              for t in q), f) for f in self.faqs),
-            key=lambda x: -x[0])
+        qv = _embed.embed(query, kind="query")
+        semantic = qv is not None
+        out = []
+        for f in self.faqs:
+            # question-side token matches weigh 2× — a hit on the
+            # question itself is stronger than a shared answer word
+            tok = sum(2 if _match(t, f.q_rtokens())
+                      else (1 if _match(t, f.rtokens()) else 0)
+                      for t in q)
+            if semantic and f.vec() is not None:
+                # semantic path: cosine dominates, tokens are a bonus
+                out.append((_embed.cosine(qv, f.vec()) * 10 + tok * 0.3, f))
+            else:
+                out.append((float(tok), f))
+        return sorted(out, key=lambda x: -x[0]), semantic
 
     def search(self, query: str, k: int | None = None) -> list[Faq]:
-        return [f for s, f in self._score(query) if s > 0][:k or config.CTX_FAQ]
+        scored, semantic = self._score(query)
+        # semantic scores run ~0–10; 2.5 ≈ cosine 0.25 — weak but
+        # plausible context. Token scores are raw counts → any hit.
+        cut = 2.5 if semantic else 0.0
+        return [f for s, f in scored if s >= cut][:k or config.CTX_FAQ]
 
-    def best_score(self, query: str) -> int:
-        scored = self._score(query)
-        return scored[0][0] if scored else 0
+    def best_score(self, query: str) -> float:
+        scored, _ = self._score(query)
+        return scored[0][0] if scored else 0.0
 
     def add(self, faq: Faq):
         self.faqs.append(faq)
@@ -145,6 +166,9 @@ def get_store(biz: str | None) -> FaqStore:
         slug = "default"
     v = _store.faq_version(slug)
     if slug not in _stores or _stores[slug][1] != v:
+        # embeds any rows written without a vector (restores, direct
+        # SQL) — no-op once everything has emb
+        _store.backfill_embeddings(slug)
         _stores[slug] = (FaqStore(_store.faq_rows(slug)), v)
     return _stores[slug][0]
 

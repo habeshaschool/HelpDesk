@@ -24,15 +24,45 @@ SYSTEM = {
     ),
     "en": (
         "You are a capable customer-support agent. Answer ONLY from the "
-        "FAQ context below. If the context doesn't cover it, say "
+        "FAQ context below. If the context merely discusses a related "
+        "topic but does NOT contain the specific fact asked, say "
         "\"I don't know — I'll escalate this to a human agent.\" "
+        "Never invent facts, numbers, names, or promises. "
         "Be short, clear, and polite. Always answer in the user's language."
     ),
 }
 
+# used on the Amharic path — we translate the reply ourselves, so the
+# model MUST stay in English (free Amharic generation degenerates)
+_EN_SYSTEM = (
+    "You are a capable customer-support agent. Answer ONLY from the "
+    "FAQ context below. If the context merely discusses a related "
+    "topic but does NOT contain the specific fact asked, say "
+    "\"I don't know — I'll escalate this to a human agent.\" "
+    "Never invent facts, numbers, names, or promises. "
+    "Be short, clear, and polite. Always answer in English.")
+
+def _grounded(reply: str, hits: list) -> bool:
+    """Retrieval can surface a *related* FAQ that lacks the fact asked.
+    Require the reply to share real content words with the context —
+    an invented answer drifts onto vocabulary the facts never used.
+    Both sides romanized so Amharic↔English compare in one script."""
+    from .knowledge import _romanize
+    fact_toks = set()
+    for f in hits:
+        for side in (f.a_en, f.a_am):
+            fact_toks |= {t for t in re.findall(r"[a-zA-Z]{4,}",
+                          _romanize(side.lower()))}
+    reply_toks = {t for t in re.findall(r"[a-zA-Z]{4,}",
+                  _romanize(reply.lower()))}
+    return len(reply_toks & fact_toks) >= 2
+
+
 _ESCALATE_RE = re.compile(
     r"አላውቅም|don't know|do not know|escalat|ሰው ወኪል"
-    r"|matching question|no matching|don't see|do not see", re.I)
+    r"|matching question|no matching|don't see|do not see"
+    r"|don'?t have (any )?(information|info|data|details|record)"
+    r"|no information|not able to|unable to|not sure", re.I)
 
 ESCALATE = {
     "am": "ይቅርታ፣ በዚህ ጥያቄ ላይ መልስ አላገኘሁም። ጥያቄዎን ለሰው ወኪል አስተላልፌዋለሁ።",
@@ -84,7 +114,7 @@ def answer(user_msg: str, store: FaqStore,
     ctx = "\n\n".join(f"Q: {f.q_en or f.q_am}\nA: {f.a_en or f.a_am}"
                       for f in hits)
     messages = [{"role": "system",
-                 "content": SYSTEM["en"] +
+                 "content": (_EN_SYSTEM if am else SYSTEM["en"]) +
                  (f"\n\nFAQ context:\n{ctx}" if ctx else
                   "\n\nNo matching FAQ entries were found.")}]
     messages += (history or [])[-8:]
@@ -95,21 +125,29 @@ def answer(user_msg: str, store: FaqStore,
         log.exception("llm call failed")
         reply = ""
 
-    # small models sometimes decline despite a matching FAQ — retry once
-    # with ONLY the best entry so the model can't echo meta-commentary
-    if hits and reply and _ESCALATE_RE.search(reply):
+    # retry once with ONLY the best entry when the model declined or
+    # degenerated — the 8B also collapses on direct Amharic generation,
+    # so the retry prompt stays strictly English and gets translated
+    lang_instr = ("Answer in English." if am
+                  else "Answer in the user's language.")
+    if hits and reply and (_ESCALATE_RE.search(reply)
+                           or _degenerate(reply)
+                           or not _grounded(reply, hits)):
         f = hits[0]
-        retry = [{"role": "system", "content": SYSTEM["en"]},
+        retry = [{"role": "system", "content":
+                  _EN_SYSTEM if am else SYSTEM["en"]},
                  {"role": "user", "content":
                   f"Question: {user_msg}\n\n"
                   f"Fact: {f.a_en or f.a_am}\n\n"
-                  f"Answer the question using only the fact. Same language."}]
+                  f"Answer the question using only the fact. {lang_instr}"}]
         try:
             reply = llm.chat(retry, model=mdl).strip()
         except Exception:
             reply = ""
 
-    escalated = not hits or not reply or bool(_ESCALATE_RE.search(reply))
+    escalated = (not hits or not reply
+                 or bool(_ESCALATE_RE.search(reply))
+                 or (hits and not _grounded(reply, hits)))
     if not reply:
         try:
             reply = llm.chat(messages, model=mdl).strip()
