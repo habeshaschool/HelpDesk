@@ -1,0 +1,82 @@
+[
+  {
+    "id": "login-password",
+    "category": "account",
+    "q_am": "የይለፍ ቃሌን እንዴት መቀየር ወይም እንዴት ማስታወስ እችላለሁ?",
+    "a_am": "ካስተካክሉ ከመግቢያ ገጹ 'የይለፍ ቃል ረሳሁ' የሚለውን ይጫኑ። ስልክ ቁጥርዎን ያስገቡ፣ የሚላክ ኮድ ያስገቡ እና አዲስ የይለፍ ቃል ይምረጡ። ኮዱ ካልደረሰዎ ትምህርት ቤቱን በስልክ ያግኙ።",
+    "q_en": "How do I reset my password?",
+    "a_en": "On the login page, tap 'Forgot password'. Enter your phone number, enter the code sent by SMS, and create a new password. If the code doesn't arrive, call the school office."
+  },
+  {
+    "id": "enrollment",
+    "category": "enrollment",
+    "q_am": "ልጄን እንዴት ማስመዝገብ እችላለሁ?",
+    "a_am": "ምዝገባ በሁለት መንገዶች ይካሄዳል፦ በትምህርት ቤቱ ቢሮ በአካል በመምጣት ማስመዝገብ ይችላሉ፣ ወይም በድረገጻችን ላይ የምዝገባ ቅጹን መሙላት ይችላሉ። የሚያስፈልጉ ሰነዶች፦ የልጁ የትውልድ ምስክር ወረቀት እና የወላጅ መታወቂያ።",
+    "q_en": "How do I enroll my child?",
+    "a_en": "Enrollment can be done in person at the school office or by filling the registration form on our website. Required documents: the child's birth certificate and a parent/guardian ID."
+  },
+  {
+    "id": "grades",
+    "category": "grades",
+    "q_am": "የልጄ ውጤት (የምዘና ካርድ) እንዴት ማየት እችላለሁ?",
+    "a_am": "የውጤት ካርድ በወላጅ ፖርታል ላይ ማየት ይችላሉ። በመለያዎ ይግቡ፣ 'ውጤቶች' የሚለውን ክፍል ይምረጡ። በየሴሚስተሩ መጨረሻ ውጤቶች ይለጠፋሉ።",
+    "q_en": "How can I see my child's grades / report card?",
+    "a_en": "Report cards are available on the parent portal. Log in to your account and open the 'Grades' section. Results are posted at the end of each semester."
+  },
+  {
+    "id": "fees-telebirr",
+    "category": "fees",
+    "q_am": "የትምህርት ክፍያ በቴሌብር እንዴት መክፈል እችላለሁ?",
+    "a_am": "ክፍያ በቴሌብር መክፈል ይችላሉ። በፖርታሉ 'ክፍያ' ክፍል ላይ የሚሰጥ የክፍያ መለያ ቁጥር ይወስዱ፣ በቴሌብር *847# በመደወል ወይም በአፑ ውስጥ ይክፈሉ። ደረሰኙን ለማረጋገጥ ያስቀምጡ።",
+    "q_en": "How do I pay school fees with Telebirr?",
+    "a_en": "You can pay via Telebirr. In the portal's 'Fees' section, copy the payment reference number, then pay by dialing *847# or in the Telebirr app. Keep the SMS receipt for confirmation."
+  },
+  {
+    "id": "schedule",
+    "category": "schedule",
+    "q_am": "የክፍል መርሐግብር ከየት እያገኛለሁ?",
+    "a_am": "የክፍል መርሐግብር በፖርታሉ 'መርሐግብር' ክፍል ላይ ይገኛል እና በየሳምንቱ ህዳር እድሴ ይዘምናል። ለውጦች ሲኖሩ በኤስኤምኤስ ይታወቃል።",
+    "q_en": "Where can I find the class schedule?",
+    "a_en": "The class schedule is in the portal's 'Schedule' section and is updated weekly. Any changes are announced by SMS."
+  },
+  {
+    "id": "online-class",
+    "category": "technical",
+    "q_am": "የመስመር ላይ ትምህርት (online class) ላይ መቀላቀል አልቻልኩም። ምን ማድረግ አለብኝ?",
+    "a_am": "መጀመሪያ የኢንተርኔት ግንኙነትዎን ያረጋግጡ። ከዚያ ሊንኩን ከመግቢያ ገጽ ዳግም ይክፈቱ። ገና ካልሰራ፣ አሳሽዎን (browser) ያዘምኑ ወይም ሌላ ስልክ/ኮምፒውተር ይሞክሩ። ቀጣይ ችግር ካለ በስልክ ያግኙን።",
+    "q_en": "I can't join the online class. What should I do?",
+    "a_en": "First check your internet connection. Then reopen the class link from the portal. If it still doesn't work, update your browser or try another phone/computer. If the problem continues, call support."
+  },
+  {
+    "id": "certificate",
+    "category": "documents",
+    "q_am": "የምስክር ወረቀት ወይም የትምህርት ማረጋገጫ እንዴት ማግኘት እችላለሁ?",
+    "a_am": "የምስክር ወረቀቶች እና ማረጋገጫዎች በትምህርት ቤቱ ቢሮ ይሰጣሉ። ጥያቄዎን በፖርታሉ 'ሰነዶች' ክፍል ማስገባት ይችላሉ — በ3 ስራ ቀናት ውስጥ ይዘገጃል።",
+    "q_en": "How do I get a certificate or enrollment letter?",
+    "a_en": "Certificates and confirmation letters are issued by the school office. Submit a request in the portal's 'Documents' section — it's ready within 3 working days."
+  },
+  {
+    "id": "absence",
+    "category": "attendance",
+    "q_am": "ልጄ ከቀረ ምን ማድረግ አለብኝ?",
+    "a_am": "ልጅዎ ከቀረ በስልክ ወይም በፖርታሉ 'መቅረት' ክፍል ያሳውቁን። ከ3 ቀን በላይ ከቀረ የሐኪም ምስክር ወረቀት ሊያስፈልግ ይችላል።",
+    "q_en": "What should I do if my child is absent?",
+    "a_en": "If your child is absent, notify us by phone or via the portal's 'Absence' section. For absences longer than 3 days, a medical certificate may be required."
+  },
+  {
+    "id": "contact",
+    "category": "general",
+    "q_am": "ትምህርት ቤቱን እንዴት ማግኘት እችላለሁ?",
+    "a_am": "ቢሮዋችን ከሰኞ እስከ አርብ ከጠዋቱ 2፡00 እስከ ከሰዓቱ 11፡00 (8:00 AM–5:00 PM) ይሰራል። በስልክ፣ በኢሜይል ወይም በአካል መምጣት ይችላሉ።",
+    "q_en": "How can I contact the school?",
+    "a_en": "Our office is open Monday to Friday, 8:00 AM–5:00 PM. You can reach us by phone, by email, or in person at the school office."
+  },
+  {
+    "id": "homework",
+    "category": "academics",
+    "q_am": "የቤት ስራ ከየት እያገኛለሁ?",
+    "a_am": "የቤት ስራዎች በፖርታሉ 'የቤት ስራ' ክፍል ላይ በየትናንቱ ይለጠፋሉ። ተማሪዎች ቀጥተኛ ማስረከቢያዎችን በመስመር ላይ መስራረቅ ይችላሉ።",
+    "q_en": "Where can I find homework assignments?",
+    "a_en": "Homework assignments are posted daily in the portal's 'Homework' section. Students can submit completed work online."
+  }
+]
