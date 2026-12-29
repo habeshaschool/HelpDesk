@@ -14,14 +14,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import agent, config, llm, sms, store, stt, tickets, tts
-from .knowledge import get_store, pick_tenant
-from .notify import notify_ticket
+from .. import agent, config, store, tickets
+from ..agent import llm, prompts
+from ..agent.knowledge import get_store, pick_tenant
+from ..channels import sms, stt, tts
+from ..channels.notify import notify_ticket
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-STATIC = Path(__file__).resolve().parent / "static"
+STATIC = Path(__file__).resolve().parent.parent / "static"
 
 tickets.init()
 store.init()
@@ -302,15 +304,7 @@ def org_faq_del(request: Request, faq_id: str):
 
 # --- teach: paste/upload content → staged draft FAQs → apply --------
 
-_TEACH_SYS = (
-    "You extract FAQ entries from a business document for a bilingual "
-    "Amharic/English helpdesk. Output ONLY a JSON object "
-    "{\"faqs\":[{\"q_am\":\"\",\"a_am\":\"\",\"q_en\":\"\","
-    "\"a_en\":\"\",\"category\":\"\"}]}. Write each answer in BOTH "
-    "languages (translate if the source has one). One entry per "
-    "DISTINCT fact — never repeat. Max 15 entries, concise answers. "
-    "NEVER invent an answer the document doesn't contain — better "
-    "fewer true entries than invented ones.")
+_TEACH_SYS = prompts.TEACH
 
 # essential-info checklist — probed deterministically against the
 # document + the org's profile + its existing FAQs. Whatever isn't
@@ -495,10 +489,7 @@ def _degenerate(rows: list[dict]) -> bool:
     return similar >= len(sets) - 1   # most pairs parrot each other
 
 
-_TRANS_SYS = (
-    "Translate each Q&A pair. Output ONLY JSON "
-    "{\"faqs\":[{\"q\":\"\",\"a\":\"\"}]} — same count, same "
-    "order. Keep the facts exact; add nothing, remove nothing.")
+_TRANS_SYS = prompts.TRANS_PAIRS
 
 
 def _fill_side(rows: list[dict], src_l: str, dst_l: str,
@@ -694,7 +685,7 @@ def ticket_resolve(request: Request, ticket_id: int, body: ResolveIn):
         store.add_faq(t["biz"], {
             "id": f"ticket-{ticket_id}", "category": "answered",
             "q_am": t["question"], "a_am": body.answer,
-            "q_en": t["question"], "a_en": body.answer})
+            "q_en": t["question"], "a_en": body.answer}, "ticket")
     return {"ok": True}
 
 

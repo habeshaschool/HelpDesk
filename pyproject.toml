@@ -17,6 +17,7 @@ dependencies = [
     "onnxruntime==1.20.1",  # 1.32 segfaults on import (win32/py3.12)
     "transformers>=4.45",   # feature extractor only — no torch needed
     "huggingface_hub>=0.24",  # stt.py: hf_hub_download for HOHE onnx model
+    "langgraph>=0.2",         # StateGraph agent loop for chat answers
     "edge-tts>=7",
     "pypdf>=5",           # teach/file endpoint: PDF text extraction
     "nvidia-cudnn-cu12",  # whisper GPU path; harmless on cpu-only boxes

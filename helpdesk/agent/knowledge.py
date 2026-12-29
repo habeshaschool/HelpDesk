@@ -10,7 +10,8 @@ import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from . import config, embed as _embed, store as _store
+from .. import config, store as _store
+from . import embed as _embed
 
 _WS = re.compile(r"[^\w\u1200-\u137F]+")
 

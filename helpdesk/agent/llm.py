@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from . import config
+from .. import config
 
 
 def chat(messages: list[dict], model: str | None = None,

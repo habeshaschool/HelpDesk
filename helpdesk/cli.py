@@ -9,10 +9,10 @@ def main():
     if not args or args[0] == "serve":
         import uvicorn
         from . import config
-        uvicorn.run("helpdesk.api:app", host="0.0.0.0", port=config.PORT)
+        uvicorn.run("helpdesk.api.app:app", host="0.0.0.0", port=config.PORT)
     elif args[0] == "ask" and len(args) > 1:
         from .agent import answer
-        from .knowledge import get_store
+        from .agent import get_store
         r = answer(" ".join(args[1:]), get_store("default"))
         print(r["answer"])
         print(f"\n[lang={r['lang']} model={r['model']} "

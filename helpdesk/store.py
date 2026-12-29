@@ -263,7 +263,7 @@ def faq_text(f: dict) -> str:
 def backfill_embeddings(org_slug: str) -> int:
     """Embed faqs lacking a vector — runs once per org after upgrade,
     then only when a row's emb is missing (e.g. old restore)."""
-    from . import embed as _emb
+    from .agent import embed as _emb
     with _conn() as c:
         rows = c.execute("SELECT id,category,q_am,a_am,q_en,a_en FROM faqs"
                          " WHERE org_slug=? AND emb IS NULL",
@@ -296,7 +296,7 @@ def _bump(c, org_slug: str) -> None:
 
 def add_faq(org_slug: str, faq: dict, source: str = "manual") -> str:
     fid = faq.get("id") or f"f-{secrets.token_hex(4)}"
-    from . import embed as _emb
+    from .agent import embed as _emb
     vec = _emb.embed(faq_text(faq))
     with _conn() as c:
         c.execute(

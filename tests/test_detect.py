@@ -1,4 +1,4 @@
-from helpdesk.detect import detect_lang
+from helpdesk.agent import detect_lang
 
 
 def test_amharic():

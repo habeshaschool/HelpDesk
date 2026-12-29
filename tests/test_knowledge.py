@@ -1,6 +1,6 @@
 import json
 
-from helpdesk.knowledge import Faq, FaqStore
+from helpdesk.agent import Faq, FaqStore
 
 
 def make_store(tmp_path):

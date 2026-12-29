@@ -4,7 +4,7 @@ and voice behave identically to the web UI.
 
 Run alongside the API:
     set HELPDESK_TG_TOKEN=<botfather token>
-    python -m helpdesk.telegram_bot
+    python -m helpdesk.api.telegram_bot
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from . import config
+from .. import config
 
 log = logging.getLogger(__name__)
 API = f"http://localhost:{config.PORT}"

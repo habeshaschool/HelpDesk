@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 
-from . import config
+from .. import config
 
 VOICES = {"am": "am-ET-MekdesNeural", "en": "en-US-JennyNeural"}
 

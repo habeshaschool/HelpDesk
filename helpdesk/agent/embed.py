@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import struct
 
-from . import config
+from .. import config
 
 log = logging.getLogger(__name__)
 

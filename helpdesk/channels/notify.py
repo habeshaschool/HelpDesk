@@ -7,7 +7,7 @@ import json
 import logging
 import urllib.request
 
-from . import config
+from .. import config
 
 log = logging.getLogger(__name__)
 

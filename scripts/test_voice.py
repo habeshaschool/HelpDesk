@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-from helpdesk.tts import synthesize
+from helpdesk.channels.tts import synthesize
 
 tmp = Path(tempfile.gettempdir())
 question = "የልጄ ውጤት እንዴት ማየት እችላለሁ?"
