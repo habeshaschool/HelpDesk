@@ -7,6 +7,7 @@ them). Same conventions as TribalPilot: code persists, no ORM.
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import re
 import secrets
@@ -197,13 +198,6 @@ def match_org(query: str) -> dict | None:
             return r
     return None
 
-
-def find_orgs(query: str, limit: int = 5) -> list[dict]:
-    """Profile-only search — kept for callers that want org cards
-    without knowledge snippets. search_directory() is the full
-    cross-org semantic lookup used by the agent."""
-    return [{k: v for k, v in r.items() if k != "snippet"}
-            for r in search_directory(query, limit)]
 
 
 def orgs() -> list[str]:
@@ -431,6 +425,38 @@ def delete_fact(org_slug: str, fact_id: str) -> bool:
         return bool(n)
 
 
+# starter sector vocabulary — a query naming one of these is asking
+# for a KIND of business; grows into the sectors table later
+_SECTOR_HINTS = frozenset(
+    "hotel lodge restaurant pharmacy clinic hospital school college "
+    "university bank shop market cafe salon gym garage supermarket "
+    "bakery mall cinema insurance law construction transport "
+    "logistics factory lab dentist vet tailor hotel ሆቴል ሆስፒታል "
+    "ሬስቶራንት መድሃኒት ትምህርትቤት ባንክ".split())
+
+
+_CAT_VECS: dict = {}
+
+
+def _cat_cos(qv, slug: str, cat: str) -> float:
+    """Query↔category cosine — 'hotel…' vs 'clinic' is a semantic
+    neighbor (passes), vs 'quality inspection' is not (fails)."""
+    from .agent import embed as _emb
+    if (slug, cat) not in _CAT_VECS:
+        _CAT_VECS[(slug, cat)] = _emb.embed(cat) if cat else None
+    v = _CAT_VECS[(slug, cat)]
+    return _emb.cosine(qv, v) if v else 0.0
+
+
+def _type_ok(sector_q: set, cat: str) -> bool:
+    """Does a query sector word fit this org's category? 'hotels'
+    must match 'hotel & spa' — substring or close fuzzy."""
+    cat_toks = re.findall(r"[a-zA-Zሀ-፿]{3,}", cat)
+    return any(t in cat or any(
+        difflib.SequenceMatcher(None, t, c).ratio() >= 0.8
+        for c in cat_toks) for t in sector_q)
+
+
 def search_directory(query: str, limit: int = 6) -> list[dict]:
     """Cross-org semantic search — Gemini-style directory lookup.
     An org ranks by how well the query matches BOTH its profile
@@ -443,6 +469,8 @@ def search_directory(query: str, limit: int = 6) -> list[dict]:
         return []
     qv = _emb.embed(query, kind="query")
     qtoks = set(re.findall(r"[a-zA-Zሀ-፿]{3,}", query.lower()))
+    sector_q = {t for t in qtoks
+                if t in _SECTOR_HINTS or t.rstrip("s") in _SECTOR_HINTS}
     scored = []
     for r in rows:
         if not r.get("emb"):          # self-heal: embed on first miss
@@ -475,8 +503,25 @@ def search_directory(query: str, limit: int = 6) -> list[dict]:
                   for t in qtoks)
         # profile carries the 'what kind/where', knowledge carries
         # the 'what they offer' — discount/quality questions need both
-        score = p * 4 + best_k * 6 + lex
-        if score > 0:
+        # e5 packs everything into cosine ~0.74–0.93 — measured junk
+        # sits ≤0.79, real matches ≥0.80 (same band as the knowledge
+        # cut). Floor each component so a weak-but-positive cosine
+        # can't masquerade as a match in either side.
+        pc = p if p >= 0.80 else 0.0
+        kc = best_k if best_k >= 0.80 else 0.0
+        # sector conflict: 'hotel with discount in addis' — discount +
+        # location may match, but a non-hotel org is the wrong KIND.
+        # The rescue is at category level: measured junk ≤0.774
+        # (pharmacy↔inspection), real neighbors ≥0.786 (hospital↔
+        # clinic) — 0.78 is razor-thin, which is why this heuristic
+        # only bridges until a real sectors table lands.
+        if qv and sector_q and not _type_ok(sector_q, cat) \
+                and _cat_cos(qv, r["slug"], cat) < 0.78:
+            continue
+        score = pc * 4 + kc * 6 + lex
+        # profile+lex alone ("inspection bole" → org with no facts)
+        # tops ~7.5; junk scores 0 — the bar only needs to clear junk
+        if score > (4.0 if qv else 0):
             scored.append({k: v for k, v in r.items() if k != "emb"}
                           | {"score": round(score, 3),
                              "snippet": snippet[:140]})

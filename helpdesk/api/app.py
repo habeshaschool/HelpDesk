@@ -269,10 +269,12 @@ async def chat(body: ChatIn):
     result = await run_in_threadpool(
         agent.answer, body.message, store, _history(body.session),
         _FOCUS.get(body.session))
-    result["biz"] = slug
+    # the graph may re-resolve the org (user names a different one
+    # while focused) — tickets/labels follow the resolved org
+    result["biz"] = result.get("focus") or slug
     _apply_focus(body.session, result)
     _remember(body.session, body.message, result["answer"])
-    _ticket(slug, body.message, result)
+    _ticket(result["biz"], body.message, result)
     return await _with_voice(result, body.voice)
 
 
@@ -291,10 +293,10 @@ async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto",
         agent.answer, heard["text"], store, _history(session),
         _FOCUS.get(session))
     result["transcript"] = heard["text"]
-    result["biz"] = slug
+    result["biz"] = result.get("focus") or slug
     _apply_focus(session, result)
     _remember(session, heard["text"], result["answer"])
-    _ticket(slug, heard["text"], result)
+    _ticket(result["biz"], heard["text"], result)
     return await _with_voice(result, voice)
 
 
@@ -349,12 +351,12 @@ def org_fact_del(request: Request, fact_id: str):
     return {"ok": store.delete_fact(u["org_slug"], fact_id)}
 
 
-# --- teach: paste/upload content → staged draft FAQs → apply --------
+# --- teach: paste/upload content → staged draft facts → apply --------
 
 _TEACH_SYS = prompts.TEACH
 
 # essential-info checklist — probed deterministically against the
-# document + the org's profile + its existing FAQs. Whatever isn't
+# document + the org's profile + its existing knowledge. Whatever isn't
 # covered anywhere becomes an interview question for the owner.
 _ESSENTIAL = [
     ("services",
@@ -587,7 +589,7 @@ def _teach(slug: str, text: str) -> dict:
 
 @app.post("/api/org/teach")
 def org_teach(request: Request, body: TeachIn):
-    """Draft FAQs from pasted text — staged, nothing saved until
+    """Draft facts from pasted text — staged, nothing saved until
     the owner applies via /api/org/knowledge/bulk."""
     u = _require_org(request)
     return _teach(u["org_slug"], body.text)

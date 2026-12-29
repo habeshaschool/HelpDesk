@@ -10,7 +10,7 @@
 Directory intents (list/find/details) are deterministic — they emit
 replies directly in both languages (reply + reply_am); the translate
 node only handles LLM-generated English. `focus` is the drill-down
-org: once a user lands on one org, subsequent FAQ questions search
+org: once a user lands on one org, subsequent questions search
 that org's knowledge until they name a different one.
 
 Honesty rule: the agent answers only from tool results; related-but-
@@ -70,7 +70,7 @@ def _mostly_ethiopic(text: str) -> bool:
 
 
 def _grounded(reply: str, hits: list) -> bool:
-    """Retrieval can surface a *related* FAQ that lacks the fact asked.
+    """Retrieval can surface a *related* fact that lacks the fact asked.
     Require the reply to share >=2 content words with the context —
     an invented answer drifts onto vocabulary the facts never used.
     Both sides romanized so Amharic↔English compare in one script."""
@@ -105,7 +105,7 @@ class S(TypedDict, total=False):
     history: list
     lang: str
     action: str          # route's tool choice
-    hits: list           # retrieved Faq objects
+    hits: list           # retrieved Fact objects
     context: str         # tool output fed to generate
     reply: str
     reply_am: str        # deterministic nodes emit Amharic directly
@@ -115,10 +115,12 @@ class S(TypedDict, total=False):
 
 
 _ORG_Q = re.compile(
+    # plural-only for what/which — 'what does this org do' is about
+    # the FOCUSED org, not a directory listing
     r"list\b.{0,15}(orgs?|organizations?|companies|names)"
-    r"|which\b.{0,15}(orgs?|organizations?|companies|businesses)"
-    r"|what\b.{0,25}(orgs?|organizations?|companies|businesses)"
-    r"|(orgs?|organizations?|companies)\b.{0,10}(are|do you|on|here|registered|available|supported)"
+    r"|which\b.{0,15}(orgs|organizations?|companies|businesses)"
+    r"|what\b.{0,25}(orgs|organizations?|companies|businesses)"
+    r"|(orgs?|organizations?|companies)\b.{0,10}(are|do you|\bon\b|here|registered|available|supported)"
     r"|ድርጅቶች|ድርጅት", re.I)
 _HUMAN_Q = re.compile(
     r"(talk|speak|connect|chat).*(human|agent|person|someone|real|staff)"
@@ -141,7 +143,7 @@ def _route_node(state: S, store: KnowledgeStore) -> dict:
 
     `focus` is the drill-down org: a named org wins, otherwise the
     session pin carries over. Naming an org without a detail keyword
-    still searches THAT org's FAQs — the yellow-pages flow."""
+    still searches THAT org's knowledge — the yellow-pages flow."""
     q = state["question"]
     named = _store.match_org(q)
     focus = (named or {}).get("slug") or state.get("focus") or ""
@@ -153,8 +155,9 @@ def _route_node(state: S, store: KnowledgeStore) -> dict:
         t = "org_details"             # "phone of X" / focused "ስልክ አላችሁ?"
     elif named:
         t = "search_knowledge"             # asking ABOUT the org → its knowledge
-    elif _FIND_Q.search(q):
-        t = "find_orgs"               # "hospital near bole"
+    elif _FIND_Q.search(q) and not focus:
+        t = "find_orgs"               # "hospital near bole" — not
+        # when focused: "any discounts?" stays on the pinned org
     else:
         t = "search_knowledge"
     return {"action": t, "tool": t, "focus": focus}
@@ -172,7 +175,7 @@ def _search_node(state: S, store: KnowledgeStore) -> dict:
     hits = s.search(state["question"])
     ctx = _ctx(hits)
     return {"hits": hits,
-            "context": ctx or "No matching FAQ entries were found."}
+            "context": ctx or "No matching facts were found."}
 
 
 def _org_card(r: dict) -> str:
@@ -241,13 +244,14 @@ def _detail_node(state: S, store: KnowledgeStore) -> dict:
         if o.get(k):
             en_bits.append(f"{en_l}: {o[k]}")
             am_bits.append(f"{am_l}: {o[k]}")
+    name = o["name"] or o["slug"]
     cat = f" — {o['category']}" if o.get("category") else ""
-    en = f"{o['name']}{cat}." + (" " + " · ".join(en_bits) + "."
-                                 if en_bits else
-                                 " No contact details recorded yet.")
-    am = f"{o['name']}{cat}።" + (" " + " · ".join(am_bits) + "።"
-                                 if am_bits else
-                                 " የመገኛ መረጃ አልተመዘገበም።")
+    en = f"{name}{cat}." + (" " + " · ".join(en_bits) + "."
+                            if en_bits else
+                            " No contact details recorded yet.")
+    am = f"{name}{cat}።" + (" " + " · ".join(am_bits) + "።"
+                            if am_bits else
+                            " የመገኛ መረጃ አልተመዘገበም።")
     return {"hits": [], "reply": en, "reply_am": am}
 
 
@@ -276,7 +280,11 @@ def _guard_node(state: S, store: KnowledgeStore) -> dict:
         if not r or _ESCALATE_RE.search(r) or _degenerate(r) \
                 or _mostly_ethiopic(r):
             return True
-        return knowledge_q and hits and not _grounded(r, hits)
+        if knowledge_q:
+            if not hits:
+                return True      # nothing retrieved — any reply invents
+            return not _grounded(r, hits)
+        return False
 
     if not bad(reply):
         return {}
@@ -310,8 +318,10 @@ def _translate_node(state: S, store: KnowledgeStore) -> dict:
         # translation failed — the stored Amharic answer is still safe
         reply = hits[0].text_am if hits and hits[0].text_am else state["reply"]
     if _degenerate(reply):
-        reply = hits[0].text_am if hits and hits[0].text_am else ESCALATE["am"]
-        return {"reply": reply, "escalated": not hits}
+        am_hit = hits[0].text_am if hits and hits[0].text_am else ""
+        if am_hit:
+            return {"reply": am_hit}
+        return {"reply": ESCALATE["am"], "escalated": True}
     return {"reply": reply}
 
 
@@ -359,7 +369,7 @@ def _classic(user_msg: str, store: KnowledgeStore, history: list | None,
     ctx = _ctx(hits)
     messages = [{"role": "system", "content":
                  _SYSTEM + (f"\n\nContext:\n{ctx}" if ctx else
-                            "\n\nNo matching FAQ entries were found.")}]
+                            "\n\nNo matching facts were found.")}]
     messages += (history or [])[-8:]
     messages.append({"role": "user", "content": user_msg})
     try:
