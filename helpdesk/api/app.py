@@ -217,7 +217,7 @@ class ChatIn(BaseModel):
 def _route(message: str, biz: str, session: str | None = None
            ) -> tuple[str, object]:
     if biz == "auto":
-        f = _FOCUS.get(session) if session else None
+        f = _focus_of(session)
         if f:                    # drill-down: stay on the pinned org
             return f, get_store(f)
         return pick_tenant(message)
@@ -238,29 +238,38 @@ def _ticket(slug: str, question: str, result: dict) -> None:
         notify_ticket(result["ticket"], slug, question)
 
 
-# session memory — in-memory turn buffer, keyed by client session id
-_SESSIONS: dict[str, list] = {}
-# drill-down focus — session → org the user is chatting into
-_FOCUS: dict[str, str] = {}
+# session memory — turn buffer + focus org per client session id,
+# persisted in the chat_state table so restarts keep the context
+
+
+def _state(session: str | None) -> dict:
+    return store.chat_state(session) if session else \
+        {"history": [], "focus": ""}
 
 
 def _history(session: str | None) -> list:
-    return _SESSIONS.get(session, []) if session else []
+    return _state(session)["history"]
+
+
+def _focus_of(session: str | None) -> str:
+    return _state(session)["focus"]
 
 
 def _remember(session: str | None, user_msg: str, reply: str) -> None:
     if session:
-        h = _SESSIONS.setdefault(session, [])
-        h += [{"role": "user", "content": user_msg},
-              {"role": "assistant", "content": reply}]
+        st = _state(session)
+        h = st["history"] + [{"role": "user", "content": user_msg},
+                             {"role": "assistant", "content": reply}]
         del h[:-16]  # keep last 8 turns
+        store.chat_state_put(session, h, st["focus"])
 
 
 def _apply_focus(session: str | None, result: dict) -> None:
     """Drill-down: once a turn lands on a specific org, the session
     keeps asking THAT org until the user names a different one."""
     if session and result.get("focus"):
-        _FOCUS[session] = result["focus"]
+        st = _state(session)
+        store.chat_state_put(session, st["history"], result["focus"])
 
 
 @app.post("/api/chat")
@@ -268,7 +277,7 @@ async def chat(body: ChatIn):
     slug, store = _route(body.message, body.biz, body.session)
     result = await run_in_threadpool(
         agent.answer, body.message, store, _history(body.session),
-        _FOCUS.get(body.session))
+        _focus_of(body.session))
     # the graph may re-resolve the org (user names a different one
     # while focused) — tickets/labels follow the resolved org
     result["biz"] = result.get("focus") or slug
@@ -291,7 +300,7 @@ async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto",
     slug, store = _route(heard["text"], biz, session)
     result = await run_in_threadpool(
         agent.answer, heard["text"], store, _history(session),
-        _FOCUS.get(session))
+        _focus_of(session))
     result["transcript"] = heard["text"]
     result["biz"] = result.get("focus") or slug
     _apply_focus(session, result)

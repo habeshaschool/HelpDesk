@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import re
 import secrets
 import sqlite3
@@ -66,6 +67,11 @@ def init() -> None:
         c.execute("""CREATE TABLE IF NOT EXISTS sessions (
             token TEXT PRIMARY KEY, user_id INTEGER,
             created_at REAL)""")
+        # per-chat-session memory — survives restarts, unlike the
+        # in-memory dicts it replaced
+        c.execute("""CREATE TABLE IF NOT EXISTS chat_state (
+            session TEXT PRIMARY KEY, history TEXT, focus TEXT,
+            updated REAL)""")
         # knowledge = free facts per org (no Q&A shape) — the unit the
         # directory searches and the agent grounds answers in
         c.execute("""CREATE TABLE IF NOT EXISTS knowledge (
@@ -327,7 +333,33 @@ def resend_code(phone: str) -> str | None:
         code = f"{secrets.randbelow(1_000_000):06d}"
         c.execute("INSERT OR REPLACE INTO codes VALUES (?,?,?)",
                   (phone, code, time.time() + 900))
-        return code
+    return code
+
+
+# ---------- chat session state ----------
+
+def chat_state(session: str) -> dict:
+    """Per-chat memory: the pinned focus org + recent turns. Persisted
+    so a server restart doesn't drop the conversation's context."""
+    with _conn() as c:
+        r = c.execute("SELECT history, focus FROM chat_state "
+                      "WHERE session=?", (session,)).fetchone()
+    if not r:
+        return {"history": [], "focus": ""}
+    try:
+        hist = json.loads(r["history"] or "[]")
+    except Exception:
+        hist = []
+    return {"history": hist, "focus": r["focus"] or ""}
+
+
+def chat_state_put(session: str, history: list, focus: str) -> None:
+    with _conn() as c:
+        c.execute("INSERT INTO chat_state VALUES (?,?,?,?) "
+                  "ON CONFLICT(session) DO UPDATE SET "
+                  "history=excluded.history, focus=excluded.focus, "
+                  "updated=excluded.updated",
+                  (session, json.dumps(history), focus, time.time()))
 
 
 def user_for(token: str | None) -> dict | None:

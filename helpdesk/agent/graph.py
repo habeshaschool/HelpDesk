@@ -28,7 +28,7 @@ from typing import TypedDict
 from .. import config
 from . import llm, prompts, tools
 from .detect import detect_lang
-from .knowledge import KnowledgeStore
+from .knowledge import KnowledgeStore, _rtokens
 
 log = logging.getLogger(__name__)
 
@@ -180,6 +180,10 @@ def _route_node(state: S, store: KnowledgeStore) -> dict:
     focus = (named or {}).get("slug") or state.get("focus") or ""
     if _HUMAN_Q.search(q):            # humans always escalate —
         t = "escalate"                # never trust a model with this
+    elif len(_rtokens(q)) < 2:
+        # contentless fragment — no retrieval, no router call; the
+        # escalate node turns it into a clarifying reply
+        t = "search_knowledge"
     else:
         # the LLM router sees the focus org — 'any other than X?'
         # is a directory question, not a question ABOUT X
@@ -193,6 +197,11 @@ def _route_node(state: S, store: KnowledgeStore) -> dict:
 
 
 def _search_node(state: S, store: KnowledgeStore) -> dict:
+    # contentless fragments ("and?", "ok?") get no retrieval — e5's
+    # compressed band gives empty queries ~0.8 cosine anyway, so a
+    # fragment would "match" an unrelated fact and answer nonsense
+    if len(_rtokens(state["question"])) < 2:
+        return {"hits": [], "context": "No matching facts were found."}
     hits, ctx = tools.knowledge_search(state["question"], store,
                                        state.get("focus", ""))
     return {"hits": hits, "context": ctx}
@@ -215,7 +224,14 @@ def _find_node(state: S, store: KnowledgeStore) -> dict:
 
 
 def _detail_node(state: S, store: KnowledgeStore) -> dict:
-    out = tools.org_details(state.get("focus", ""))
+    if not state.get("focus"):
+        # 'where is it located?' with no org in play — the antecedent
+        # is missing, so ask for it rather than report 'no records'
+        return {"hits": [],
+                "reply": "Which business are you asking about?",
+                "reply_am": "ስለ የትኛው ድርጅት ነው የምትጠይቁት?",
+                "escalated": False}
+    out = tools.org_details(state["focus"])
     if not out:
         return {"reply": "", "escalated": True}
     return {"hits": [], "reply": out["reply"], "reply_am": out["reply_am"]}
@@ -299,6 +315,12 @@ def _escalate_node(state: S, store: KnowledgeStore) -> dict:
     lang = state.get("lang", "en")
     if state.get("action") == "escalate":
         return {"reply": ESCALATE[lang], "escalated": True}
+    # a contentless fragment ("and?", "ok?") isn't a question —
+    # ask for more instead of filing noise as a ticket
+    if len(_rtokens(state["question"])) < 2:
+        en = "Could you tell me a bit more about what you need?"
+        am = "ምን እርዳዎት? ትንሽ ዝርዝር ካልኩኝ እረዳዎታለሁ።"
+        return {"reply": am if lang == "am" else en, "escalated": False}
     focus = state.get("focus") or ""
     if focus:
         name = tools.org_name(focus)
@@ -388,7 +410,8 @@ def answer(user_msg: str, store: KnowledgeStore,
                 "model": config.MODEL or config.MODEL_EN,
                 "tool": out.get("tool", ""),
                 "focus": out.get("focus") or "",
-                "sources": [f.id for f in out.get("hits") or []]}
+                "sources": [f.id for f in out.get("hits") or []
+                            if f.id != "org-profile"]}
     except Exception:
         log.exception("graph failed — classic pipeline")
         return _classic(user_msg, store, history, lang)
