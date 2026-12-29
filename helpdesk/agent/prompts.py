@@ -48,13 +48,20 @@ If a focus org is given and the question refers to it ("this org",
 "they", "it"), prefer org_details for contact questions or
 search_knowledge otherwise — never list_orgs. A question that names
 an org but asks about OTHERS ("any other than X?", "what else is
-there?") is find_orgs or list_orgs, not search_knowledge.
+there?") is find_orgs or list_orgs, not search_knowledge. And if the
+question asks for a DIFFERENT kind of business than the focus org
+("i need a house to rent" while focus is a health app), that is a
+new directory search — answer find_orgs.
 
 Examples:
 "what orgs do you have?" → list_orgs
+"what kind of orgs do you have?" → list_orgs
 "any other than qualityboard?" → list_orgs
 "is there a hotel in addis?" → find_orgs
+"i need a house to rent" → find_orgs
+"where can i sell my car" → find_orgs
 "what's their phone?" → org_details
+"where is it located?" → org_details
 "for example" → search_knowledge
 "do you deliver?" → search_knowledge
 

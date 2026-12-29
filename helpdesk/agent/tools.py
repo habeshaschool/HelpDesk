@@ -23,6 +23,18 @@ def org_name(slug: str) -> str:
     return (o or {}).get("name") or slug
 
 
+def sector_mismatch(question: str, focus: str) -> bool:
+    """The query names a kind of business the focused org isn't —
+    'i need a house to rent' while pinned to a health app means the
+    user moved on to a new directory search, not a question to them.
+    Vocabulary groups, not cosine — e5 can't separate these."""
+    qg = _store._sector_groups(question)
+    if not qg or not focus:
+        return False
+    cat = (_store.org_profile(focus) or {}).get("category", "")
+    return not (qg & _store._sector_groups(cat))
+
+
 # ── knowledge search ────────────────────────────────────────────────
 
 def _profile_fact(focus: str) -> Fact | None:

@@ -184,6 +184,10 @@ def _route_node(state: S, store: KnowledgeStore) -> dict:
         # contentless fragment — no retrieval, no router call; the
         # escalate node turns it into a clarifying reply
         t = "search_knowledge"
+    elif tools.sector_mismatch(q, focus):
+        # 'i need a house to rent' while pinned to a health org —
+        # the user moved on; new directory search, not an org question
+        t = "find_orgs"
     else:
         # the LLM router sees the focus org — 'any other than X?'
         # is a directory question, not a question ABOUT X
@@ -259,14 +263,18 @@ def _guard_node(state: S, store: KnowledgeStore) -> dict:
     knowledge_q = state["action"] == "search_knowledge"
 
     def bad(r: str) -> bool:
-        if not r or _ESCALATE_RE.search(r) or _degenerate(r) \
+        if not r:
+            return True
+        if not knowledge_q:
+            # deterministic nodes (org cards, lists) write trusted
+            # text — a 6-card list trips _degenerate on structure
+            return False
+        if _ESCALATE_RE.search(r) or _degenerate(r) \
                 or _mostly_ethiopic(r):
             return True
-        if knowledge_q:
-            if not hits:
-                return True      # nothing retrieved — any reply invents
-            return not _grounded(r, hits)
-        return False
+        if not hits:
+            return True          # nothing retrieved — reply invents
+        return not _grounded(r, hits)
 
     if not bad(reply):
         return {}

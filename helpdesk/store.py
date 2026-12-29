@@ -463,8 +463,11 @@ _SECTOR_HINTS = frozenset(
     "hotel lodge restaurant pharmacy clinic hospital school college "
     "university bank shop market cafe salon gym garage supermarket "
     "bakery mall cinema insurance law construction transport "
-    "logistics factory lab dentist vet tailor hotel ሆቴል ሆስፒታል "
-    "ሬስቶራንት መድሃኒት ትምህርትቤት ባንክ".split())
+    "logistics factory lab dentist vet tailor hotel "
+    "car auto vehicle apartment rental rentals house worker maid "
+    "housemaid nanny consultant lawyer advisor freight truck farm "
+    "produce doctor nurse medicine appointment "
+    "ሆቴል ሆስፒታል ሬስቶራንት መድሃኒት ትምህርትቤት ባንክ".split())
 
 
 def sector_terms(query: str) -> set:
@@ -472,6 +475,56 @@ def sector_terms(query: str) -> set:
     toks = set(re.findall(r"[a-zA-Zሀ-፿]{3,}", query.lower()))
     return {t for t in toks
             if t in _SECTOR_HINTS or t.rstrip("s") in _SECTOR_HINTS}
+
+
+# canonical sector groups — e5's cosine band can't tell 'house' from
+# 'healthcare' (0.85+), so kind-of-business matching is vocabulary,
+# not vectors. Seed of the future sectors table.
+_SECTOR_CANON = {
+    "hotel": "lodging", "lodge": "lodging",
+    "restaurant": "food", "cafe": "food", "bakery": "food",
+    "pharmacy": "health", "clinic": "health", "hospital": "health",
+    "health": "health", "doctor": "health", "nurse": "health",
+    "medicine": "health", "lab": "health", "dentist": "health",
+    "vet": "health",
+    "school": "education", "college": "education",
+    "university": "education",
+    "bank": "finance", "insurance": "finance",
+    "shop": "retail", "market": "retail", "supermarket": "retail",
+    "mall": "retail", "store": "retail",
+    "car": "auto", "auto": "auto", "vehicle": "auto",
+    "garage": "auto",
+    "house": "housing", "rental": "housing", "rentals": "housing",
+    "rent": "housing", "apartment": "housing",
+    "worker": "labor", "workers": "labor", "maid": "labor",
+    "housemaid": "labor", "nanny": "labor", "laborer": "labor",
+    "consultant": "consulting", "lawyer": "consulting",
+    "advisor": "consulting", "law": "consulting",
+    "freight": "logistics", "truck": "logistics",
+    "logistics": "logistics", "transport": "logistics",
+    "farm": "agriculture", "produce": "agriculture",
+    "crops": "agriculture",
+    "gym": "fitness", "salon": "beauty",
+    "cinema": "entertainment",
+    "factory": "manufacturing", "construction": "construction",
+    "appointment": "scheduling", "booking": "scheduling",
+}
+
+
+def _sector_groups(text: str) -> set:
+    """Sector groups a text names — token exact/stem first, then
+    prefix so 'healthcare' lands in 'health'."""
+    groups = set()
+    for t in re.findall(r"[a-zA-Z]{3,}", text.lower()):
+        t0 = t.rstrip("s")
+        if t in _SECTOR_CANON or t0 in _SECTOR_CANON:
+            groups.add(_SECTOR_CANON.get(t, _SECTOR_CANON[t0]))
+            continue
+        for term, grp in _SECTOR_CANON.items():
+            if len(term) >= 4 and t.startswith(term):
+                groups.add(grp)
+                break
+    return groups
 
 
 _CAT_VECS: dict = {}
@@ -491,9 +544,12 @@ def _type_ok(sector_q: set, cat: str) -> bool:
     """Does a query sector word fit this org's category? 'hotels'
     must match 'hotel & spa' — substring or close fuzzy."""
     cat_toks = re.findall(r"[a-zA-Zሀ-፿]{3,}", cat)
-    return any(t in cat or any(
-        difflib.SequenceMatcher(None, t, c).ratio() >= 0.8
-        for c in cat_toks) for t in sector_q)
+    stems = {c.rstrip("s") for c in cat_toks}
+    return any(
+        t in cat_toks or t.rstrip("s") in stems
+        or any(difflib.SequenceMatcher(None, t, c).ratio() >= 0.8
+               for c in cat_toks)
+        for t in sector_q)
 
 
 def search_directory(query: str, limit: int = 6) -> list[dict]:
@@ -554,6 +610,7 @@ def search_directory(query: str, limit: int = 6) -> list[dict]:
         # clinic) — 0.78 is razor-thin, which is why this heuristic
         # only bridges until a real sectors table lands.
         if qv and sector_q and not _type_ok(sector_q, cat) \
+                and not (_sector_groups(query) & _sector_groups(cat)) \
                 and _cat_cos(qv, r["slug"], cat) < 0.78:
             continue
         score = pc * 4 + kc * 6 + lex

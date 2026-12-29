@@ -217,6 +217,11 @@ class ChatIn(BaseModel):
 def _route(message: str, biz: str, session: str | None = None
            ) -> tuple[str, object]:
     if biz == "auto":
+        # an org named in THIS question wins over the session pin —
+        # otherwise knowledge would be searched on the stale store
+        named = agent.tools.named_org(message)
+        if named:
+            return named["slug"], get_store(named["slug"])
         f = _focus_of(session)
         if f:                    # drill-down: stay on the pinned org
             return f, get_store(f)
