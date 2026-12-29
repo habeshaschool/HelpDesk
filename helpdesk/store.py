@@ -435,6 +435,13 @@ _SECTOR_HINTS = frozenset(
     "ሬስቶራንት መድሃኒት ትምህርትቤት ባንክ".split())
 
 
+def sector_terms(query: str) -> set:
+    """Business-type words the query names ('hotel', 'pharmacy'…)."""
+    toks = set(re.findall(r"[a-zA-Zሀ-፿]{3,}", query.lower()))
+    return {t for t in toks
+            if t in _SECTOR_HINTS or t.rstrip("s") in _SECTOR_HINTS}
+
+
 _CAT_VECS: dict = {}
 
 
@@ -469,8 +476,7 @@ def search_directory(query: str, limit: int = 6) -> list[dict]:
         return []
     qv = _emb.embed(query, kind="query")
     qtoks = set(re.findall(r"[a-zA-Zሀ-፿]{3,}", query.lower()))
-    sector_q = {t for t in qtoks
-                if t in _SECTOR_HINTS or t.rstrip("s") in _SECTOR_HINTS}
+    sector_q = sector_terms(query)
     scored = []
     for r in rows:
         if not r.get("emb"):          # self-heal: embed on first miss

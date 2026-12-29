@@ -25,10 +25,10 @@ import logging
 import re
 from typing import TypedDict
 
-from .. import config, store as _store
-from . import llm, prompts
+from .. import config
+from . import llm, prompts, tools
 from .detect import detect_lang
-from .knowledge import KnowledgeStore, get_store
+from .knowledge import KnowledgeStore
 
 log = logging.getLogger(__name__)
 
@@ -114,145 +114,111 @@ class S(TypedDict, total=False):
     focus: str           # drill-down org slug (session-pinned or named)
 
 
-_ORG_Q = re.compile(
-    # plural-only for what/which — 'what does this org do' is about
-    # the FOCUSED org, not a directory listing
-    r"list\b.{0,15}(orgs?|organizations?|companies|names)"
-    r"|which\b.{0,15}(orgs|organizations?|companies|businesses)"
-    r"|what\b.{0,25}(orgs|organizations?|companies|businesses)"
-    r"|(orgs?|organizations?|companies)\b.{0,10}(are|do you|\bon\b|here|registered|available|supported)"
-    r"|ድርጅቶች|ድርጅት", re.I)
+# demonstratives + singular org = the FOCUSED org, never the list
+_THIS_ORG = re.compile(r"\b(this|that|the)\s+org\b", re.I)
 _HUMAN_Q = re.compile(
     r"(talk|speak|connect|chat).*(human|agent|person|someone|real|staff)"
     r"|ሰው\s*ጋር|ወኪል|ሰራተኛ|አገልጋይ", re.I)
 
-
+# lexical fallback — used only when the LLM router can't answer
+_ORG_Q = re.compile(
+    r"list\b.{0,15}(orgs?|organizations?|companies|names)"
+    r"|which\b.{0,15}(orgs?|organizations?|companies|businesses)"
+    r"|what\b.{0,25}(orgs?|organizations?|companies|businesses)"
+    r"|(orgs?|organizations?|companies)\b.{0,10}(are|do you|\bon\b|here|registered|available|supported)"
+    r"|ድርጅቶች|ድርጅት", re.I)
 _DETAIL_Q = re.compile(
     r"phone|contact|number|call\b|reach|email|address|located|location|"
-    r"where is|hours|open|schedule|ስልክ|አድራሻ|ቦታ|ሰዓት|ይገኛል|ያግኙ", re.I)
+    r"where is|hours|open|schedule|url|website|site\b|link|page|"
+    r"ስልክ|አድራሻ|ቦታ|ሰዓት|ይገኛል|ያግኙ|ድረገጽ", re.I)
 _FIND_Q = re.compile(
     r"\b(near|nearby|around|close to|looking for|find|any|need an?|"
     r"is there|are there|show me|search)\b"
     r"|አካባቢ|አቅራቢያ|አለ\b|አሉ\b|አለኝ|እፈልጋለሁ", re.I)
 
+_TOOLS = {"list_orgs", "find_orgs", "org_details",
+          "search_knowledge", "escalate"}
+
+
+def _llm_route(q: str, focus: str) -> str:
+    """One-shot tool classification — TribalPilot style: routing
+    lives in the ROUTE prompt, the model answers with a word."""
+    try:
+        out = llm.chat(
+            [{"role": "user", "content":
+              prompts.ROUTE.format(focus=focus or "none", question=q)}],
+            model=config.MODEL or config.MODEL_EN,
+            max_tokens=12).strip().lower()
+    except Exception:
+        return ""
+    for t in _TOOLS:
+        if t in out:
+            return t
+    return ""
+
+
+def _lexical_route(q: str, named: bool, focus: str) -> str:
+    """Regex fallback for when the router model is down — covers the
+    unambiguous phrasings, everything else defaults to knowledge."""
+    if _ORG_Q.search(q) and not _THIS_ORG.search(q):
+        return "list_orgs"
+    if _DETAIL_Q.search(q) and (named or focus):
+        return "org_details"
+    if _FIND_Q.search(q) and not focus:
+        return "find_orgs"
+    return "search_knowledge"
+
 
 def _route_node(state: S, store: KnowledgeStore) -> dict:
-    """Lexical routing — meta-intents are a tiny fixed set where words
-    beat vectors (embeddings can't separate 'list orgs' from 'what
-    services' — both live in the same semantic neighborhood).
+    """Hard safety rules → LLM one-shot router (ROUTE prompt) →
+    lexical fallback → search_knowledge.
 
     `focus` is the drill-down org: a named org wins, otherwise the
-    session pin carries over. Naming an org without a detail keyword
-    still searches THAT org's knowledge — the yellow-pages flow."""
+    session pin carries over."""
     q = state["question"]
-    named = _store.match_org(q)
+    named = tools.named_org(q)
     focus = (named or {}).get("slug") or state.get("focus") or ""
-    if _HUMAN_Q.search(q):
-        t = "escalate"
-    elif _ORG_Q.search(q):
-        t = "list_orgs"
-    elif _DETAIL_Q.search(q) and (named or focus):
-        t = "org_details"             # "phone of X" / focused "ስልክ አላችሁ?"
-    elif named:
-        t = "search_knowledge"             # asking ABOUT the org → its knowledge
-    elif _FIND_Q.search(q) and not focus:
-        t = "find_orgs"               # "hospital near bole" — not
-        # when focused: "any discounts?" stays on the pinned org
+    if _HUMAN_Q.search(q):            # humans always escalate —
+        t = "escalate"                # never trust a model with this
     else:
+        # the LLM router sees the focus org — 'any other than X?'
+        # is a directory question, not a question ABOUT X
+        t = (_llm_route(q, focus)
+             or _lexical_route(q, bool(named), focus))
+    # a demonstrative never lists the directory no matter what the
+    # router guessed — 'this org' is focus-scoped by definition
+    if t == "list_orgs" and _THIS_ORG.search(q):
         t = "search_knowledge"
     return {"action": t, "tool": t, "focus": focus}
 
 
-def _ctx(hits: list) -> str:
-    """Retrieved knowledge for the prompt — every row is a bare fact
-    (service, price, discount bullet), never a Q&A scaffold."""
-    return "\n".join(f"• {f.text_en or f.text_am}" for f in hits)
-
-
 def _search_node(state: S, store: KnowledgeStore) -> dict:
-    # drill-down: focused questions search the pinned org's knowledge
-    s = get_store(state["focus"]) if state.get("focus") else store
-    hits = s.search(state["question"])
-    ctx = _ctx(hits)
-    return {"hits": hits,
-            "context": ctx or "No matching facts were found."}
-
-
-def _org_card(r: dict) -> str:
-    """One directory hit: name (kind) — area, then contact + the fact
-    that matched, if the search was knowledge-driven."""
-    s = "• " + (r["name"] or r["slug"])
-    if r.get("category"):
-        s += f" ({r['category']})"
-    if r.get("area"):
-        s += f" — {r['area']}"
-    contact = "  ·  ".join(x for x in
-                          (f"☎ {r['phone']}" if r.get("phone") else "",
-                           r.get("url", "")) if x)
-    if contact:
-        s += "\n    " + contact
-    if r.get("snippet"):
-        s += f"\n    \"{r['snippet']}\""
-    return s
+    hits, ctx = tools.knowledge_search(state["question"], store,
+                                       state.get("focus", ""))
+    return {"hits": hits, "context": ctx}
 
 
 def _orgs_node(state: S, store: KnowledgeStore) -> dict:
-    rows = [r for r in _store.org_rows() if r["slug"] != "default"]
-    # deterministic data — the LLM would only mangle or decline it;
-    # emit both languages directly, slugs/names verbatim
-    lst = "\n".join(_org_card(r) for r in rows)
-    en = ("Organizations on this platform:\n" + lst
-          if rows else "No organizations are registered yet.")
-    am = ("በዚህ መድረክ ላይ የተመዘገቡ ድርጅቶች፦\n" + lst
-          if rows else "እስካሁን የተመዘገበ ድርጅት የለም።")
-    return {"hits": [], "reply": en, "reply_am": am, "context": en}
+    out = tools.list_orgs()
+    return {"hits": [], "reply": out["reply"],
+            "reply_am": out["reply_am"], "context": out["context"]}
 
 
 def _find_node(state: S, store: KnowledgeStore) -> dict:
-    """'Hotels with a discount near Bole' — cross-org semantic search
-    over profiles AND their knowledge, returning org cards with
-    contact + the fact that matched."""
-    rows = _store.search_directory(state["question"])
-    if not rows:
-        return {"reply": "", "escalated": True}
-    lst = "\n".join(_org_card(r) for r in rows)
-    single = len(rows) == 1
-    en = ("I found this:\n" + lst + "\nAsk me for their contact "
-          "details, or keep asking about them."
-          if single else
-          "Here's what I found:\n" + lst +
-          "\nSay a name for contact details or to chat with them.")
-    am = ("ይህን አገኘሁ፦\n" + lst + "\nስልክ ቁጥራቸውን ወይም ሌላ ጥያቄ ይጠይቁ።"
-          if single else
-          "እነዚህን አገኘሁ፦\n" + lst +
-          "\nዝርዝር ለማግኘት ወይም ከእነርሱ ጋር ለመነጋገር ስሙን ይንገሩኝ።")
-    return {"hits": [], "reply": en, "reply_am": am,
-            "focus": rows[0]["slug"] if single else state.get("focus", "")}
+    """Directory lookup — a miss is a natural answer, not a failure."""
+    out = tools.directory_search(state["question"],
+                                 state.get("focus", ""))
+    r = {"hits": [], "reply": out["reply"], "reply_am": out["reply_am"]}
+    if out.get("focus"):
+        r["focus"] = out["focus"]
+    return r
 
 
 def _detail_node(state: S, store: KnowledgeStore) -> dict:
-    """Profile card for the focused/named org — the phone-number and
-    location questions a directory exists to answer."""
-    o = _store.org_profile(state["focus"]) if state.get("focus") else None
-    if not o:
+    out = tools.org_details(state.get("focus", ""))
+    if not out:
         return {"reply": "", "escalated": True}
-    labels = {"phone": ("Phone", "ስልክ"), "address": ("Address", "አድራሻ"),
-              "area": ("Area", "አካባቢ"), "hours": ("Hours", "የስራ ሰዓት"),
-              "url": ("Web", "ድረገጽ")}
-    en_bits, am_bits = [], []
-    for k, (en_l, am_l) in labels.items():
-        if o.get(k):
-            en_bits.append(f"{en_l}: {o[k]}")
-            am_bits.append(f"{am_l}: {o[k]}")
-    name = o["name"] or o["slug"]
-    cat = f" — {o['category']}" if o.get("category") else ""
-    en = f"{name}{cat}." + (" " + " · ".join(en_bits) + "."
-                            if en_bits else
-                            " No contact details recorded yet.")
-    am = f"{name}{cat}።" + (" " + " · ".join(am_bits) + "።"
-                            if am_bits else
-                            " የመገኛ መረጃ አልተመዘገበም።")
-    return {"hits": [], "reply": en, "reply_am": am}
+    return {"hits": [], "reply": out["reply"], "reply_am": out["reply_am"]}
 
 
 def _generate_node(state: S, store: KnowledgeStore) -> dict:
@@ -326,8 +292,24 @@ def _translate_node(state: S, store: KnowledgeStore) -> dict:
 
 
 def _escalate_node(state: S, store: KnowledgeStore) -> dict:
-    return {"reply": ESCALATE[state.get("lang", "en")],
-            "escalated": True}
+    """Three kinds of 'no answer': an explicit human request always
+    tickets; a miss on a KNOWN org tickets so the owner learns what
+    customers ask; a miss with no org in play is just 'no record
+    yet' — a search gap isn't a support case."""
+    lang = state.get("lang", "en")
+    if state.get("action") == "escalate":
+        return {"reply": ESCALATE[lang], "escalated": True}
+    focus = state.get("focus") or ""
+    if focus:
+        name = tools.org_name(focus)
+        en = (f"I don't have that information about {name} yet — "
+              "I've passed your question to their team.")
+        am = (f"ስለ {name} ያ መረጃ የለኝም — ጥያቄዎን ለእነርሱ አስተላልፌያለሁ።")
+        return {"reply": am if lang == "am" else en, "escalated": True}
+    en = ("I don't have that in my records yet — businesses add "
+          "details as they train me.")
+    am = "ስለዚያ መዝገብ የለኝም — ድርጅቶች መረጃቸውን ሲያስገቡ ይገኛል።"
+    return {"reply": am if lang == "am" else en, "escalated": False}
 
 
 def _build_graph(store: KnowledgeStore):
@@ -366,7 +348,7 @@ def _classic(user_msg: str, store: KnowledgeStore, history: list | None,
     """Fallback when langgraph can't run — retrieve once, answer once.
     Same honesty rules, none of the graph's retry/translate stages."""
     hits = store.search(user_msg)
-    ctx = _ctx(hits)
+    ctx = tools.facts_context(hits)
     messages = [{"role": "system", "content":
                  _SYSTEM + (f"\n\nContext:\n{ctx}" if ctx else
                             "\n\nNo matching facts were found.")}]

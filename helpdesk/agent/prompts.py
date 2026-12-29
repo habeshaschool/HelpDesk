@@ -26,6 +26,43 @@ Rules:
   translation step.
 """
 
+# ── router: question → tool. One-shot classification — the 8B picks
+# reliably when the choice is spelled out; regexes lose to phrasing.
+ROUTE = """\
+You route a customer message for a business-directory assistant
+(a yellow-pages app where organizations teach their own agent).
+
+Pick exactly ONE tool:
+
+- list_orgs: asks for the list or names of all organizations on the
+  platform ("what orgs do you have", "list companies", "ድርጅቶች")
+- find_orgs: looking for a KIND of business or a place ("hotels near
+  bole", "any pharmacy open", "is there a hospital in addis")
+- org_details: wants contact info, location, hours, phone, url or
+  website of a specific org or the one in focus
+- search_knowledge: any other question — about a business, its
+  services, prices, discounts, policies ("for example", follow-ups)
+- escalate: explicitly asks for a human / staff member
+
+If a focus org is given and the question refers to it ("this org",
+"they", "it"), prefer org_details for contact questions or
+search_knowledge otherwise — never list_orgs. A question that names
+an org but asks about OTHERS ("any other than X?", "what else is
+there?") is find_orgs or list_orgs, not search_knowledge.
+
+Examples:
+"what orgs do you have?" → list_orgs
+"any other than qualityboard?" → list_orgs
+"is there a hotel in addis?" → find_orgs
+"what's their phone?" → org_details
+"for example" → search_knowledge
+"do you deliver?" → search_knowledge
+
+Focus org: {focus}
+Question: {question}
+
+Reply with ONLY the tool name — no other words."""
+
 # ── answer EN → Amharic
 TRANSLATE = (
     "Translate the following customer-support answer into natural, "
@@ -34,8 +71,8 @@ TRANSLATE = (
 
 # ── canned reply when nothing grounded was found
 ESCALATE = {
-    "am": "ይቅርታ፣ በዚህ ጥያቄ ላይ መልስ አላገኘሁም። ጥያቄዎን ለሰው ወኪል አስተላልፌዋለሁ።",
-    "en": "Sorry, I couldn't find an answer to that. I've escalated your "
+    "am": "ስለዚያ መረጃ የለኝም — ጥያቄዎን ለሰው ወኪል አስተላልፌዋለሁ።",
+    "en": "I don't have that information yet — I've passed your "
           "question to a human agent.",
 }
 
