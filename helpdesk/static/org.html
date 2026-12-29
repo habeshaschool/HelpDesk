@@ -93,6 +93,10 @@ button.del:hover, button.edt:hover { opacity:1; }
       its FAQs and tickets live under it.</p>
     <input id="orgName" placeholder="Organization name (e.g. Selam Taxi)">
     <input id="orgSlug" placeholder="slug (optional, e.g. selam-taxi)">
+    <input id="orgCategory" placeholder="Category (e.g. taxi, hospital, restaurant)">
+    <input id="orgPhone" placeholder="Phone (e.g. +251 911 000 000)">
+    <input id="orgArea" placeholder="Area / city (e.g. Bole, Addis Ababa)">
+    <input id="orgUrl" placeholder="Website (optional, e.g. https://selamtaxi.et)">
     <div class="msg" id="orgMsg"></div>
     <button onclick="createOrg()">Create</button>
   </div>
@@ -225,7 +229,11 @@ async function createOrg() {
     const r = await fetch('/api/org/create', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({name: $('orgName').value,
-        slug: $('orgSlug').value || null})});
+        slug: $('orgSlug').value || null,
+        category: $('orgCategory').value,
+        phone: $('orgPhone').value,
+        area: $('orgArea').value,
+        url: $('orgUrl').value})});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
       const det = d.detail;
@@ -252,10 +260,10 @@ async function logout() { await api('/api/logout', 'POST'); location.reload(); }
 const knownFaqs = new Set();
 const faqRows = {};
 async function loadFaqs() {
-  const rows = await api('/api/org/faqs');
+  const rows = await api('/api/org/knowledge');
   knownFaqs.clear();
-  rows.forEach(f => knownFaqs.add((f.q_en || f.q_am || '').trim().toLowerCase()));
-  $('faqCount').textContent = rows.length + ' FAQ(s)';
+  rows.forEach(f => knownFaqs.add((f.text_en || f.text_am || '').trim().toLowerCase()));
+  $('faqCount').textContent = rows.length + ' knowledge entries';
   $('faqList').innerHTML = '';
   rows.forEach(f => {
     faqRows[f.id] = f;
@@ -266,8 +274,10 @@ async function loadFaqs() {
       '<div><button class="edt" title="edit" onclick="editFaq(\'' + f.id + '\',this)">✎</button>' +
       '<button class="del" onclick="del(\'' + f.id + '\')">✕</button></div></div>' +
       '<div class="a"></div>';
-    d.querySelector('.q').textContent = f.q_am || f.q_en;
-    d.querySelector('.a').textContent = (f.a_am || f.a_en || '').slice(0, 160);
+    d.querySelector('.q').textContent =
+      (f.text_am || f.text_en || '').slice(0, 90);
+    d.querySelector('.a').textContent =
+      (f.text_en && f.text_am ? f.text_en : '').slice(0, 160);
     $('faqList').appendChild(d);
   });
 }
@@ -290,20 +300,16 @@ function editFaq(id, btn) {
   row.append(save, cancel);
   card.append(
     fld('input', 'ecat', 'category', f.category),
-    fld('input', 'eqam', 'ጥያቄ', f.q_am),
-    fld('textarea', 'eaam', 'መልስ', f.a_am),
-    fld('input', 'eqen', 'English question', f.q_en),
-    fld('textarea', 'eaen', 'English answer', f.a_en),
+    fld('textarea', 'eaam', 'ዓይነት በአማርኛ (Amharic fact)', f.text_am),
+    fld('textarea', 'eaen', 'English fact', f.text_en),
     row);
 }
 async function saveFaq(id, btn) {
   const c = btn.closest('.faq');
-  await api('/api/org/faqs/' + id, 'PUT', {
+  await api('/api/org/knowledge/' + id, 'PUT', {
     category: c.querySelector('.ecat').value,
-    q_am: c.querySelector('.eqam').value,
-    a_am: c.querySelector('.eaam').value,
-    q_en: c.querySelector('.eqen').value,
-    a_en: c.querySelector('.eaen').value});
+    text_am: c.querySelector('.eaam').value,
+    text_en: c.querySelector('.eaen').value});
   agentSay('Updated — the agent has the corrected version now.');
   loadFaqs();
 }
@@ -348,10 +354,10 @@ function teachDone(d, source) {
   stopSteps();
   if (d.detail) { agentSay('⚠ ' + d.detail); return; }
   teachSource = source;
-  const seen = new Set(staged.map(f => (f.q_en || f.q_am).toLowerCase()));
+  const seen = new Set(staged.map(f => (f.text_en || f.text_am).toLowerCase()));
   let added = 0, known = 0;
   (d.staged || []).forEach(f => {
-    const k = (f.q_en || f.q_am).trim().toLowerCase();
+    const k = (f.text_en || f.text_am).trim().toLowerCase();
     if (knownFaqs.has(k)) { known++; return; }
     if (!seen.has(k)) { seen.add(k); staged.push(f); added++; }
   });
@@ -393,7 +399,7 @@ async function askAgent(t) {
     if (d.hits && d.hits.length) {
       agentSay('Yes — here\'s what I have:');
       d.hits.forEach(h => agentSay(
-        'Q: ' + (h.q_am || h.q_en) + '\nA: ' + (h.a_am || h.a_en)));
+        '• ' + (h.text_am || h.text_en)));
     } else {
       agentSay('I don\'t have that yet — tell me and I\'ll learn it.');
       const open = pendingQ.length ? pendingQ : lastMissing;
@@ -508,8 +514,10 @@ function renderStaged() {
       '<div class="q"></div></div>' +
       '<button class="del" onclick="staged.splice(' + i + ',1);renderStaged()">✕</button></div>' +
       '<div class="a"></div>';
-    d.querySelector('.q').textContent = 'Q: ' + (f.q_am || f.q_en);
-    d.querySelector('.a').textContent = 'A: ' + ((f.a_am || f.a_en) || '').slice(0,140);
+    d.querySelector('.q').textContent = '• ' +
+      ((f.text_am || f.text_en) || '').slice(0, 90);
+    d.querySelector('.a').textContent =
+      (f.text_en && f.text_am ? f.text_en : '').slice(0, 140);
     box.appendChild(d);
   });
   const b = document.createElement('button');
@@ -520,15 +528,15 @@ function renderStaged() {
 }
 async function applyStaged() {
   const box = $('staged'), n = staged.length;
-  box.innerHTML = '<p class="msg">⏳ applying ' + n + ' FAQs…</p>';
+  box.innerHTML = '<p class="msg">⏳ applying ' + n + ' facts…</p>';
   try {
-    const d = await api('/api/org/faqs/bulk', 'POST',
-      {faqs: staged, source: teachSource});
+    const d = await api('/api/org/knowledge/bulk', 'POST',
+      {facts: staged, source: teachSource});
     staged = [];
     const skipped = d.skipped_dupes ? ` (${d.skipped_dupes} already known, skipped)` : '';
     box.innerHTML = '<p class="msg" style="color:#059669;font-weight:600">' +
-      '✓ ' + d.added + ' FAQs applied' + skipped + '</p>';
-    agentSay(`Applied ${d.added} FAQs` +
+      '✓ ' + d.added + ' facts applied' + skipped + '</p>';
+    agentSay(`Applied ${d.added} facts` +
       (d.skipped_dupes ? `, skipped ${d.skipped_dupes} I already knew` : '') +
       ' — teach me more anytime.');
     loadFaqs();
@@ -538,8 +546,8 @@ async function applyStaged() {
   }
 }
 async function del(id) {
-  if (!confirm('Delete this FAQ? The agent will forget it.')) return;
-  await api('/api/org/faqs/' + id, 'DELETE');
+  if (!confirm('Delete this fact? The agent will forget it.')) return;
+  await api('/api/org/knowledge/' + id, 'DELETE');
   loadFaqs();
 }
 

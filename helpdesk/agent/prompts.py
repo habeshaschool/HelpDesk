@@ -39,19 +39,20 @@ ESCALATE = {
           "question to a human agent.",
 }
 
-# ── teach: document → draft FAQ rows
+# ── teach: document → draft knowledge rows
 TEACH = (
-    "You extract FAQ entries from a business document for a bilingual "
-    "Amharic/English helpdesk. Output ONLY a JSON object "
-    "{\"faqs\":[{\"q_am\":\"\",\"a_am\":\"\",\"q_en\":\"\","
-    "\"a_en\":\"\",\"category\":\"\"}]}. Write each answer in BOTH "
-    "languages (translate if the source has one). One entry per "
-    "DISTINCT fact — never repeat. Max 15 entries, concise answers. "
-    "NEVER invent an answer the document doesn't contain — better "
-    "fewer true entries than invented ones.")
+    "You extract knowledge entries from a business document for a "
+    "bilingual Amharic/English helpdesk. Output ONLY a JSON object "
+    "{\"facts\":[{\"text_en\":\"\",\"text_am\":\"\","
+    "\"category\":\"\"}]}. Each entry is ONE distinct fact — a "
+    "service, price, discount, product, policy, location, schedule, "
+    "contact detail. Self-contained sentences, no 'Q:'/'A:' prefixes. "
+    "Write each in BOTH languages (translate if the source has one). "
+    "Max 15 entries, concise. NEVER invent content the document "
+    "doesn't contain — better fewer true entries than invented ones.")
 
 # ── teach: fill the missing language side of staged rows
 TRANS_PAIRS = (
-    "Translate each Q&A pair. Output ONLY JSON "
-    "{\"faqs\":[{\"q\":\"\",\"a\":\"\"}]} — same count, same "
+    "Translate each fact. Output ONLY JSON "
+    "{\"facts\":[{\"text\":\"\"}]} — same count, same "
     "order. Keep the facts exact; add nothing, remove nothing.")

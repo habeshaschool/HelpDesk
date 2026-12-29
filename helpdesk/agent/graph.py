@@ -1,12 +1,17 @@
 """Helpdesk agent — LangGraph StateGraph (TribalPilot-style).
 
-    route ──► search_faqs ──┐
-      │                     │
-      ├─────► list_orgs ────┤
-      │                     ▼
-      └─────► escalate   generate ──► guard ──┬── retry(1x) ──► generate
-                                            ├── translate ──► END  (am)
-                                            └── END                  (en)
+    route ──► search_knowledge ──► generate ──► guard ──┬── retry ──► guard
+      │                                           ├── translate ──► END
+      ├─────► list_orgs ──┐                       ├── escalate ───► END
+      ├─────► find_orgs ──┼──► guard ──┘          └── END
+      ├─────► org_details ┘
+      └─────► escalate ──► END
+
+Directory intents (list/find/details) are deterministic — they emit
+replies directly in both languages (reply + reply_am); the translate
+node only handles LLM-generated English. `focus` is the drill-down
+org: once a user lands on one org, subsequent FAQ questions search
+that org's knowledge until they name a different one.
 
 Honesty rule: the agent answers only from tool results; related-but-
 insufficient context escalates instead of inventing policy. All
@@ -23,7 +28,7 @@ from typing import TypedDict
 from .. import config, store as _store
 from . import llm, prompts
 from .detect import detect_lang
-from .knowledge import FaqStore
+from .knowledge import KnowledgeStore, get_store
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +77,7 @@ def _grounded(reply: str, hits: list) -> bool:
     from .knowledge import _romanize
     fact_toks = set()
     for f in hits:
-        for side in (f.a_en, f.a_am):
+        for side in (f.text_en, f.text_am):
             fact_toks |= {t for t in re.findall(r"[a-zA-Z]{4,}",
                           _romanize(side.lower()))}
     reply_toks = {t for t in re.findall(r"[a-zA-Z]{4,}",
@@ -103,9 +108,10 @@ class S(TypedDict, total=False):
     hits: list           # retrieved Faq objects
     context: str         # tool output fed to generate
     reply: str
+    reply_am: str        # deterministic nodes emit Amharic directly
     escalated: bool
     tool: str            # which tool actually ran (for reporting)
-    orgs: list           # org slugs — list_orgs carries them verbatim
+    focus: str           # drill-down org slug (session-pinned or named)
 
 
 _ORG_Q = re.compile(
@@ -119,36 +125,133 @@ _HUMAN_Q = re.compile(
     r"|ሰው\s*ጋር|ወኪል|ሰራተኛ|አገልጋይ", re.I)
 
 
-def _route_node(state: S, store: FaqStore) -> dict:
+_DETAIL_Q = re.compile(
+    r"phone|contact|number|call\b|reach|email|address|located|location|"
+    r"where is|hours|open|schedule|ስልክ|አድራሻ|ቦታ|ሰዓት|ይገኛል|ያግኙ", re.I)
+_FIND_Q = re.compile(
+    r"\b(near|nearby|around|close to|looking for|find|any|need an?|"
+    r"is there|are there|show me|search)\b"
+    r"|አካባቢ|አቅራቢያ|አለ\b|አሉ\b|አለኝ|እፈልጋለሁ", re.I)
+
+
+def _route_node(state: S, store: KnowledgeStore) -> dict:
     """Lexical routing — meta-intents are a tiny fixed set where words
     beat vectors (embeddings can't separate 'list orgs' from 'what
     services' — both live in the same semantic neighborhood).
-    Everything else defaults to the org's knowledge base."""
+
+    `focus` is the drill-down org: a named org wins, otherwise the
+    session pin carries over. Naming an org without a detail keyword
+    still searches THAT org's FAQs — the yellow-pages flow."""
     q = state["question"]
-    t = ("list_orgs" if _ORG_Q.search(q)
-         else "escalate" if _HUMAN_Q.search(q)
-         else "search_faqs")
-    return {"action": t, "tool": t}
+    named = _store.match_org(q)
+    focus = (named or {}).get("slug") or state.get("focus") or ""
+    if _HUMAN_Q.search(q):
+        t = "escalate"
+    elif _ORG_Q.search(q):
+        t = "list_orgs"
+    elif _DETAIL_Q.search(q) and (named or focus):
+        t = "org_details"             # "phone of X" / focused "ስልክ አላችሁ?"
+    elif named:
+        t = "search_knowledge"             # asking ABOUT the org → its knowledge
+    elif _FIND_Q.search(q):
+        t = "find_orgs"               # "hospital near bole"
+    else:
+        t = "search_knowledge"
+    return {"action": t, "tool": t, "focus": focus}
 
 
-def _search_node(state: S, store: FaqStore) -> dict:
-    hits = store.search(state["question"])
-    ctx = "\n\n".join(f"Q: {f.q_en or f.q_am}\nA: {f.a_en or f.a_am}"
-                      for f in hits)
+def _ctx(hits: list) -> str:
+    """Retrieved knowledge for the prompt — every row is a bare fact
+    (service, price, discount bullet), never a Q&A scaffold."""
+    return "\n".join(f"• {f.text_en or f.text_am}" for f in hits)
+
+
+def _search_node(state: S, store: KnowledgeStore) -> dict:
+    # drill-down: focused questions search the pinned org's knowledge
+    s = get_store(state["focus"]) if state.get("focus") else store
+    hits = s.search(state["question"])
+    ctx = _ctx(hits)
     return {"hits": hits,
             "context": ctx or "No matching FAQ entries were found."}
 
 
-def _orgs_node(state: S, store: FaqStore) -> dict:
-    names = [s for s in _store.orgs() if s != "default"]
+def _org_card(r: dict) -> str:
+    """One directory hit: name (kind) — area, then contact + the fact
+    that matched, if the search was knowledge-driven."""
+    s = "• " + (r["name"] or r["slug"])
+    if r.get("category"):
+        s += f" ({r['category']})"
+    if r.get("area"):
+        s += f" — {r['area']}"
+    contact = "  ·  ".join(x for x in
+                          (f"☎ {r['phone']}" if r.get("phone") else "",
+                           r.get("url", "")) if x)
+    if contact:
+        s += "\n    " + contact
+    if r.get("snippet"):
+        s += f"\n    \"{r['snippet']}\""
+    return s
+
+
+def _orgs_node(state: S, store: KnowledgeStore) -> dict:
+    rows = [r for r in _store.org_rows() if r["slug"] != "default"]
     # deterministic data — the LLM would only mangle or decline it;
-    # the tool emits the reply directly and the graph skips generate
-    reply = ("Organizations on this platform: " + ", ".join(names)
-             if names else "No organizations are registered yet.")
-    return {"hits": [], "reply": reply, "context": reply, "orgs": names}
+    # emit both languages directly, slugs/names verbatim
+    lst = "\n".join(_org_card(r) for r in rows)
+    en = ("Organizations on this platform:\n" + lst
+          if rows else "No organizations are registered yet.")
+    am = ("በዚህ መድረክ ላይ የተመዘገቡ ድርጅቶች፦\n" + lst
+          if rows else "እስካሁን የተመዘገበ ድርጅት የለም።")
+    return {"hits": [], "reply": en, "reply_am": am, "context": en}
 
 
-def _generate_node(state: S, store: FaqStore) -> dict:
+def _find_node(state: S, store: KnowledgeStore) -> dict:
+    """'Hotels with a discount near Bole' — cross-org semantic search
+    over profiles AND their knowledge, returning org cards with
+    contact + the fact that matched."""
+    rows = _store.search_directory(state["question"])
+    if not rows:
+        return {"reply": "", "escalated": True}
+    lst = "\n".join(_org_card(r) for r in rows)
+    single = len(rows) == 1
+    en = ("I found this:\n" + lst + "\nAsk me for their contact "
+          "details, or keep asking about them."
+          if single else
+          "Here's what I found:\n" + lst +
+          "\nSay a name for contact details or to chat with them.")
+    am = ("ይህን አገኘሁ፦\n" + lst + "\nስልክ ቁጥራቸውን ወይም ሌላ ጥያቄ ይጠይቁ።"
+          if single else
+          "እነዚህን አገኘሁ፦\n" + lst +
+          "\nዝርዝር ለማግኘት ወይም ከእነርሱ ጋር ለመነጋገር ስሙን ይንገሩኝ።")
+    return {"hits": [], "reply": en, "reply_am": am,
+            "focus": rows[0]["slug"] if single else state.get("focus", "")}
+
+
+def _detail_node(state: S, store: KnowledgeStore) -> dict:
+    """Profile card for the focused/named org — the phone-number and
+    location questions a directory exists to answer."""
+    o = _store.org_profile(state["focus"]) if state.get("focus") else None
+    if not o:
+        return {"reply": "", "escalated": True}
+    labels = {"phone": ("Phone", "ስልክ"), "address": ("Address", "አድራሻ"),
+              "area": ("Area", "አካባቢ"), "hours": ("Hours", "የስራ ሰዓት"),
+              "url": ("Web", "ድረገጽ")}
+    en_bits, am_bits = [], []
+    for k, (en_l, am_l) in labels.items():
+        if o.get(k):
+            en_bits.append(f"{en_l}: {o[k]}")
+            am_bits.append(f"{am_l}: {o[k]}")
+    cat = f" — {o['category']}" if o.get("category") else ""
+    en = f"{o['name']}{cat}." + (" " + " · ".join(en_bits) + "."
+                                 if en_bits else
+                                 " No contact details recorded yet.")
+    am = f"{o['name']}{cat}።" + (" " + " · ".join(am_bits) + "።"
+                                 if am_bits else
+                                 " የመገኛ መረጃ አልተመዘገበም።")
+    return {"hits": [], "reply": en, "reply_am": am}
+
+
+def _generate_node(state: S, store: KnowledgeStore) -> dict:
     messages = [{"role": "system", "content":
                  _SYSTEM + f"\n\nContext:\n{state['context']}"}]
     messages += (state.get("history") or [])[-8:]
@@ -162,18 +265,18 @@ def _generate_node(state: S, store: FaqStore) -> dict:
     return {"reply": reply}
 
 
-def _guard_node(state: S, store: FaqStore) -> dict:
+def _guard_node(state: S, store: KnowledgeStore) -> dict:
     """Quality gate: degenerate / disobedient-language / ungrounded
     replies retry once with the single best fact, then escalate."""
     reply = state["reply"]
     hits = state.get("hits") or []
-    faq_q = state["action"] == "search_faqs"
+    knowledge_q = state["action"] == "search_knowledge"
 
     def bad(r: str) -> bool:
         if not r or _ESCALATE_RE.search(r) or _degenerate(r) \
                 or _mostly_ethiopic(r):
             return True
-        return faq_q and hits and not _grounded(r, hits)
+        return knowledge_q and hits and not _grounded(r, hits)
 
     if not bad(reply):
         return {}
@@ -185,7 +288,7 @@ def _guard_node(state: S, store: FaqStore) -> dict:
                 {"role": "system", "content": _SYSTEM},
                 {"role": "user", "content":
                  f"Question: {state['question']}\n\n"
-                 f"Fact: {f.a_en or f.a_am}\n\n"
+                 f"Fact: {f.text_en or f.text_am}\n\n"
                  f"Answer the question using only the fact. "
                  f"Answer in English."}],
                 model=config.MODEL or config.MODEL_EN).strip()
@@ -196,45 +299,47 @@ def _guard_node(state: S, store: FaqStore) -> dict:
     return {"reply": "", "escalated": True}
 
 
-def _translate_node(state: S, store: FaqStore) -> dict:
-    if state.get("action") == "list_orgs":
-        # slugs are identifiers — emit a canned Amharic reply rather
-        # than trusting the small model to transliterate them
-        names = state.get("orgs") or []
-        reply = ("በዚህ መድረክ ላይ የተመዘገቡ ድርጅቶች፦ " + ", ".join(names)
-                 if names else "እስካሁን የተመዘገበ ድርጅት የለም።")
-        return {"reply": reply}
+def _translate_node(state: S, store: KnowledgeStore) -> dict:
+    # deterministic nodes already wrote the Amharic — slugs, names and
+    # numbers stay verbatim (the small model would transliterate them)
+    if state.get("reply_am"):
+        return {"reply": state["reply_am"]}
     reply = _to_amharic(state["reply"])
     hits = state.get("hits") or []
     if not reply:
         # translation failed — the stored Amharic answer is still safe
-        reply = hits[0].a_am if hits and hits[0].a_am else state["reply"]
+        reply = hits[0].text_am if hits and hits[0].text_am else state["reply"]
     if _degenerate(reply):
-        reply = hits[0].a_am if hits and hits[0].a_am else ESCALATE["am"]
+        reply = hits[0].text_am if hits and hits[0].text_am else ESCALATE["am"]
         return {"reply": reply, "escalated": not hits}
     return {"reply": reply}
 
 
-def _escalate_node(state: S, store: FaqStore) -> dict:
+def _escalate_node(state: S, store: KnowledgeStore) -> dict:
     return {"reply": ESCALATE[state.get("lang", "en")],
             "escalated": True}
 
 
-def _build_graph(store: FaqStore):
+def _build_graph(store: KnowledgeStore):
     from langgraph.graph import END, StateGraph
     g = StateGraph(S)
-    for name, fn in (("route", _route_node), ("search_faqs", _search_node),
-                     ("list_orgs", _orgs_node), ("generate", _generate_node),
-                     ("guard", _guard_node), ("translate", _translate_node),
+    for name, fn in (("route", _route_node), ("search_knowledge", _search_node),
+                     ("list_orgs", _orgs_node), ("find_orgs", _find_node),
+                     ("org_details", _detail_node),
+                     ("generate", _generate_node), ("guard", _guard_node),
+                     ("translate", _translate_node),
                      ("escalate", _escalate_node)):
         g.add_node(name, lambda s, _f=fn: _f(s, store))
     g.set_entry_point("route")
     g.add_conditional_edges("route", lambda s: s["action"],
-                          {"search_faqs": "search_faqs",
+                          {"search_knowledge": "search_knowledge",
                            "list_orgs": "list_orgs",
+                           "find_orgs": "find_orgs",
+                           "org_details": "org_details",
                            "escalate": "escalate"})
-    g.add_edge("search_faqs", "generate")
-    g.add_edge("list_orgs", "guard")      # deterministic — no LLM needed
+    g.add_edge("search_knowledge", "generate")
+    for det in ("list_orgs", "find_orgs", "org_details"):
+        g.add_edge(det, "guard")          # deterministic — no LLM needed
     g.add_edge("generate", "guard")
     g.add_conditional_edges(
         "guard",
@@ -246,13 +351,12 @@ def _build_graph(store: FaqStore):
     return g.compile()
 
 
-def _classic(user_msg: str, store: FaqStore, history: list | None,
+def _classic(user_msg: str, store: KnowledgeStore, history: list | None,
              lang: str) -> dict:
     """Fallback when langgraph can't run — retrieve once, answer once.
     Same honesty rules, none of the graph's retry/translate stages."""
     hits = store.search(user_msg)
-    ctx = "\n\n".join(f"Q: {f.q_en or f.q_am}\nA: {f.a_en or f.a_am}"
-                      for f in hits)
+    ctx = _ctx(hits)
     messages = [{"role": "system", "content":
                  _SYSTEM + (f"\n\nContext:\n{ctx}" if ctx else
                             "\n\nNo matching FAQ entries were found.")}]
@@ -268,7 +372,7 @@ def _classic(user_msg: str, store: FaqStore, history: list | None,
     if lang == "am":
         reply = ESCALATE["am"] if escalated else \
             (_to_amharic(reply) or
-             (hits[0].a_am if hits and hits[0].a_am else reply))
+             (hits[0].text_am if hits and hits[0].text_am else reply))
     elif not reply:
         reply = ESCALATE["en"]
     return {"answer": reply, "lang": lang, "escalated": escalated,
@@ -276,18 +380,22 @@ def _classic(user_msg: str, store: FaqStore, history: list | None,
             "sources": [f.id for f in hits]}
 
 
-def answer(user_msg: str, store: FaqStore,
-           history: list | None = None) -> dict:
+def answer(user_msg: str, store: KnowledgeStore,
+           history: list | None = None, focus: str | None = None) -> dict:
+    """`focus` = the org this session is drilling into — set by the
+    caller from a previous turn's focus, overridden when the user
+    names a different org."""
     lang = detect_lang(user_msg)
     try:
         out = _build_graph(store).invoke(
             {"question": user_msg, "history": history or [],
-             "lang": lang, "escalated": False})
+             "lang": lang, "escalated": False, "focus": focus or ""})
         reply = out.get("reply") or ESCALATE[lang]
         return {"answer": reply, "lang": lang,
                 "escalated": bool(out.get("escalated")),
                 "model": config.MODEL or config.MODEL_EN,
                 "tool": out.get("tool", ""),
+                "focus": out.get("focus") or "",
                 "sources": [f.id for f in out.get("hits") or []]}
     except Exception:
         log.exception("graph failed — classic pipeline")

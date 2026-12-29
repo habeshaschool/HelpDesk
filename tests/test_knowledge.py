@@ -1,24 +1,32 @@
 import json
 
-from helpdesk.agent import Faq, FaqStore
+from helpdesk.agent import Fact, KnowledgeStore
+from helpdesk.agent import embed as _emb
 
 
 def make_store(tmp_path):
-    p = tmp_path / "faq.json"
+    p = tmp_path / "knowledge.json"
     p.write_text("""[
-      {"id":"a","category":"fees","q_am":"ክፍያ እንዴት እከፍላለሁ?",
-       "a_am":"በቴሌብር ይክፈሉ።","q_en":"How do I pay fees?",
-       "a_en":"Pay via Telebirr."},
-      {"id":"b","category":"account","q_am":"የይለፍ ቃል?",
-       "a_am":"ይቀየራል።","q_en":"Password reset?",
-       "a_en":"Use forgot password."}
+      {"id":"a","category":"fees",
+       "text_am":"ክፍያ በቴሌብር ይክፈሉ።",
+       "text_en":"Fees are paid via Telebirr."},
+      {"id":"b","category":"account",
+       "text_am":"የይለፍ ቃል ይቀየራል።",
+       "text_en":"Passwords can be reset via forgot password."}
     ]""", encoding="utf-8")
-    return FaqStore(json.loads(p.read_text(encoding="utf-8")))
+    rows = json.loads(p.read_text(encoding="utf-8"))
+    # production rows always carry a vector — mirror that when the
+    # embedder is available; without it the token path still holds
+    for r in rows:
+        vec = _emb.embed(f"{r['text_en']} {r['text_am']}")
+        if vec:
+            r["emb"] = _emb.pack(vec)
+    return KnowledgeStore(rows)
 
 
 def test_loads_and_searches(tmp_path):
     store = make_store(tmp_path)
-    assert len(store.faqs) == 2
+    assert len(store.facts) == 2
     hits = store.search("how do I pay my fees with telebirr")
     assert hits and hits[0].id == "a"
 

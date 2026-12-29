@@ -1,8 +1,9 @@
-"""FAQ knowledge store — JSON-seeded, token-overlap retrieval.
+"""Knowledge store — free facts per org, hybrid retrieval.
 
-Deliberately simple for the prototype: Amharic and English both
-tokenize fine on whitespace+punctuation. Embedding-based retrieval
-(intfloat/multilingual-e5) is the upgrade path once the corpus grows.
+A fact is a chunk of text (a service, price, discount, policy —
+no question/answer shape). Retrieval blends multilingual-e5 cosine
+with romanized token overlap so Amharic and English hit the same
+rows.
 """
 from __future__ import annotations
 
@@ -70,28 +71,26 @@ def _rtokens(text: str) -> frozenset:
     return frozenset(_romanize(t) for t in _tokens(text))
 
 
-def _match(q: str, faq_rt: frozenset) -> bool:
-    """Query token matches a FAQ token exactly, or fuzzily when it's a
-    long word (names transliterate differently: kwalitibord≈qualityboard)."""
-    if q in faq_rt:
+def _match(q: str, fact_rt: frozenset) -> bool:
+    """Query token matches a fact token exactly, or fuzzily — covers
+    transliteration drift (kwalitibord≈qualityboard) and light
+    morphology (pay≈paid)."""
+    if q in fact_rt:
         return True
-    if len(q) < 4:
+    if len(q) < 3:
         return False
-    return any(SequenceMatcher(None, q, t).ratio() >= 0.8 for t in faq_rt
-               if len(t) >= 4)
+    return any(SequenceMatcher(None, q, t).ratio() >= 0.8 for t in fact_rt
+               if len(t) >= 3)
 
 
 @dataclass
-class Faq:
+class Fact:
     id: str
     category: str
-    q_am: str
-    a_am: str
-    q_en: str
-    a_en: str
+    text_en: str
+    text_am: str
     emb: bytes | None = None
-    _q_rtokens: frozenset = frozenset()
-    _all_rtokens: frozenset = frozenset()
+    _rtokens: frozenset = frozenset()
     _vec: list | None = None
 
     def vec(self) -> list | None:
@@ -99,25 +98,17 @@ class Faq:
             object.__setattr__(self, "_vec", _embed.unpack(self.emb))
         return self._vec
 
-    def q_rtokens(self) -> frozenset:
-        """Question-side tokens — matching these says the user asked
-        this question, not just mentioned a word in the answer."""
-        if not self._q_rtokens:
-            text = f"{self.q_am} {self.q_en} {self.category}"
-            object.__setattr__(self, "_q_rtokens", _rtokens(text))
-        return self._q_rtokens
-
     def rtokens(self) -> frozenset:
-        if not self._all_rtokens:
-            text = f"{self.q_am} {self.a_am} {self.q_en} {self.a_en} {self.category}"
-            object.__setattr__(self, "_all_rtokens", _rtokens(text))
-        return self._all_rtokens
+        if not self._rtokens:
+            text = f"{self.text_am} {self.text_en} {self.category}"
+            object.__setattr__(self, "_rtokens", _rtokens(text))
+        return self._rtokens
 
 
-class FaqStore:
+class KnowledgeStore:
     def __init__(self, rows: list[dict]):
-        self.faqs: list[Faq] = [Faq(**{k: r.get(k, "") for k in
-            ("id", "category", "q_am", "a_am", "q_en", "a_en")},
+        self.facts: list[Fact] = [Fact(**{k: r.get(k, "") for k in
+            ("id", "category", "text_en", "text_am")},
             emb=r.get("emb")) for r in rows]
 
     def _score(self, query: str) -> tuple[list, bool]:
@@ -127,12 +118,8 @@ class FaqStore:
         qv = _embed.embed(query, kind="query")
         semantic = qv is not None
         out = []
-        for f in self.faqs:
-            # question-side token matches weigh 2× — a hit on the
-            # question itself is stronger than a shared answer word
-            tok = sum(2 if _match(t, f.q_rtokens())
-                      else (1 if _match(t, f.rtokens()) else 0)
-                      for t in q)
+        for f in self.facts:
+            tok = sum(1 for t in q if _match(t, f.rtokens()))
             if semantic and f.vec() is not None:
                 # semantic path: cosine dominates, tokens are a bonus
                 out.append((_embed.cosine(qv, f.vec()) * 10 + tok * 0.3, f))
@@ -140,41 +127,45 @@ class FaqStore:
                 out.append((float(tok), f))
         return sorted(out, key=lambda x: -x[0]), semantic
 
-    def search(self, query: str, k: int | None = None) -> list[Faq]:
+    def search(self, query: str, k: int | None = None) -> list[Fact]:
         scored, semantic = self._score(query)
-        # semantic scores run ~0–10; 2.5 ≈ cosine 0.25 — weak but
-        # plausible context. Token scores are raw counts → any hit.
-        cut = 2.5 if semantic else 0.0
+        # e5-small packs everything into cosine ~0.74–0.93: measured
+        # on this corpus, junk sits ≤7.9 (banana 7.73, 'zzzzz' 7.89)
+        # while real matches sit ≥8.0. A margin gate doesn't work —
+        # cross-language queries legitimately score flat-but-high.
+        # Downstream grounding + escalate catch whatever slips.
+        cut = 8.0 if semantic else 0.0
         return [f for s, f in scored if s >= cut][:k or config.CTX_FAQ]
 
     def best_score(self, query: str) -> float:
         scored, _ = self._score(query)
         return scored[0][0] if scored else 0.0
 
-    def add(self, faq: Faq):
-        self.faqs.append(faq)
+    def add(self, fact: Fact):
+        self.facts.append(fact)
 
 
-_stores: dict[str, tuple[FaqStore, int]] = {}
+_stores: dict[str, tuple[KnowledgeStore, int]] = {}
 
 
-def get_store(biz: str | None) -> FaqStore:
-    """Per-tenant FAQ store from the DB — reloads when the org's
-    faq_version bumps (any add/edit/delete), so org admins can update
-    their agent's knowledge without a restart."""
+def get_store(biz: str | None) -> KnowledgeStore:
+    """Per-tenant knowledge store from the DB — reloads when the org's
+    knowledge_version bumps (any add/edit/delete), so org admins can
+    update their agent's knowledge without a restart."""
     slug = (biz or "default").strip().lower()
     if slug not in _store.orgs():
         slug = "default"
-    v = _store.faq_version(slug)
+    v = _store.knowledge_version(slug)
     if slug not in _stores or _stores[slug][1] != v:
         # embeds any rows written without a vector (restores, direct
         # SQL) — no-op once everything has emb
         _store.backfill_embeddings(slug)
-        _stores[slug] = (FaqStore(_store.faq_rows(slug)), v)
+        _stores[slug] = (KnowledgeStore(
+            _store.knowledge_rows(slug, with_emb=True)), v)
     return _stores[slug][0]
 
 
-def pick_tenant(query: str) -> tuple[str, FaqStore]:
+def pick_tenant(query: str) -> tuple[str, KnowledgeStore]:
     """Auto-route: whichever tenant's knowledge best matches the query
     wins. Used when biz='auto' — no tenant specified."""
     best_slug, best_score = "default", get_store(None).best_score(query)

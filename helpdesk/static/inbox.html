@@ -62,7 +62,7 @@ async function load() {
         ? '<textarea id="a' + t.id + '" placeholder="Type the correct answer (Amharic or English)..."></textarea>' +
           '<div class="actions">' +
           '<button class="resolve" onclick="resolve(' + t.id + ', false)">Answer only</button>' +
-          '<button class="resolve-faq" onclick="resolve(' + t.id + ', true)">Answer + add to FAQ</button></div>'
+          '<button class="resolve-faq" onclick="resolve(' + t.id + ', true)">Answer + add to knowledge</button></div>'
         : '<div class="ans"><b>' + (t.answered_by || 'staff') + ':</b> <span></span></div>');
     d.querySelector('.q').textContent = t.question;
     if (status === 'resolved') d.querySelector('.ans span').textContent = t.answer;
@@ -74,7 +74,7 @@ async function resolve(id, toFaq) {
   if (!a) return alert('Type an answer first');
   await api('/api/tickets/' + id + '/resolve', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ answer: a, answered_by: 'staff', add_to_faq: toFaq }) });
+    body: JSON.stringify({ answer: a, answered_by: 'staff', add_to_knowledge: toFaq }) });
   load();
 }
 document.getElementById('statusSel').onchange = load;

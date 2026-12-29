@@ -64,6 +64,13 @@ class VerifyIn(BaseModel):
 class OrgIn(BaseModel):
     name: str
     slug: str | None = None
+    category: str = ""
+    phone: str = ""
+    area: str = ""
+    address: str = ""
+    description: str = ""
+    hours: str = ""
+    url: str = ""
 
 
 def _me(request: Request) -> dict | None:
@@ -166,11 +173,35 @@ def org_create(request: Request, body: OrgIn):
                    "if it's yours, sign in with that phone; otherwise "
                    "give yours a more distinct name.",
             "similar": similar})
-    if not store.create_org(slug, body.name):
+    if not store.create_org(slug, body.name,
+                            **body.model_dump(exclude={"name", "slug"})):
         raise HTTPException(400, "invalid org name — use letters, "
                              "numbers, hyphens")
     store.set_user_org(u["id"], slug)
     return {"ok": True, "org_slug": slug}
+
+
+@app.get("/api/orgs")
+def public_orgs():
+    """The public directory — what a yellow-pages user can browse."""
+    return [{"slug": r["slug"], "name": r["name"],
+             "category": r["category"], "area": r["area"],
+             "phone": r["phone"], "description": r["description"],
+             "hours": r["hours"], "url": r["url"]}
+            for r in store.org_rows() if r["slug"] != "default"]
+
+
+@app.get("/api/org/profile")
+def org_profile_get(request: Request):
+    u = _require_org(request)
+    return store.org_profile(u["org_slug"]) or {}
+
+
+@app.patch("/api/org/profile")
+def org_profile_patch(request: Request, body: dict):
+    u = _require_org(request)
+    store.update_org_profile(u["org_slug"], body)
+    return {"ok": True}
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -183,8 +214,12 @@ class ChatIn(BaseModel):
     session: str | None = None    # reserved: session memory lands later
 
 
-def _route(message: str, biz: str) -> tuple[str, object]:
+def _route(message: str, biz: str, session: str | None = None
+           ) -> tuple[str, object]:
     if biz == "auto":
+        f = _FOCUS.get(session) if session else None
+        if f:                    # drill-down: stay on the pinned org
+            return f, get_store(f)
         return pick_tenant(message)
     return biz, get_store(biz)
 
@@ -205,6 +240,8 @@ def _ticket(slug: str, question: str, result: dict) -> None:
 
 # session memory — in-memory turn buffer, keyed by client session id
 _SESSIONS: dict[str, list] = {}
+# drill-down focus — session → org the user is chatting into
+_FOCUS: dict[str, str] = {}
 
 
 def _history(session: str | None) -> list:
@@ -219,12 +256,21 @@ def _remember(session: str | None, user_msg: str, reply: str) -> None:
         del h[:-16]  # keep last 8 turns
 
 
+def _apply_focus(session: str | None, result: dict) -> None:
+    """Drill-down: once a turn lands on a specific org, the session
+    keeps asking THAT org until the user names a different one."""
+    if session and result.get("focus"):
+        _FOCUS[session] = result["focus"]
+
+
 @app.post("/api/chat")
 async def chat(body: ChatIn):
-    slug, store = _route(body.message, body.biz)
+    slug, store = _route(body.message, body.biz, body.session)
     result = await run_in_threadpool(
-        agent.answer, body.message, store, _history(body.session))
+        agent.answer, body.message, store, _history(body.session),
+        _FOCUS.get(body.session))
     result["biz"] = slug
+    _apply_focus(body.session, result)
     _remember(body.session, body.message, result["answer"])
     _ticket(slug, body.message, result)
     return await _with_voice(result, body.voice)
@@ -240,21 +286,24 @@ async def chat_audio(file: UploadFile, voice: bool = True, biz: str = "auto",
     if not heard["text"]:
         return {"transcript": "", "answer": "", "lang": "en",
                 "escalated": True, "sources": [], "audio_b64": ""}
-    slug, store = _route(heard["text"], biz)
+    slug, store = _route(heard["text"], biz, session)
     result = await run_in_threadpool(
-        agent.answer, heard["text"], store, _history(session))
+        agent.answer, heard["text"], store, _history(session),
+        _FOCUS.get(session))
     result["transcript"] = heard["text"]
     result["biz"] = slug
+    _apply_focus(session, result)
     _remember(session, heard["text"], result["answer"])
     _ticket(slug, heard["text"], result)
     return await _with_voice(result, voice)
 
 
-@app.get("/api/faqs")
-def faqs(biz: str = "default"):
+@app.get("/api/knowledge")
+def knowledge(biz: str = "default"):
     s = get_store(biz)
     return [{"id": f.id, "category": f.category,
-             "q_am": f.q_am, "q_en": f.q_en} for f in s.faqs]
+             "text_en": f.text_en, "text_am": f.text_am}
+            for f in s.facts]
 
 
 @app.get("/api/biz")
@@ -265,41 +314,39 @@ def tenants():
 
 # ---------- org admin (teach your own agent) ----------
 
-class FaqIn(BaseModel):
+class FactIn(BaseModel):
     id: str | None = None
     category: str = ""
-    q_am: str = ""
-    a_am: str = ""
-    q_en: str = ""
-    a_en: str = ""
+    text_en: str = ""
+    text_am: str = ""
 
 
-@app.get("/api/org/faqs")
-def org_faqs(request: Request):
+@app.get("/api/org/knowledge")
+def org_knowledge(request: Request):
     u = _require_org(request)
-    return store.faq_rows(u["org_slug"])
+    return store.knowledge_rows(u["org_slug"])
 
 
-@app.post("/api/org/faqs")
-def org_faq_add(request: Request, body: FaqIn):
+@app.post("/api/org/knowledge")
+def org_fact_add(request: Request, body: FactIn):
     u = _require_org(request)
-    fid = store.add_faq(u["org_slug"], body.model_dump())
+    fid = store.add_fact(u["org_slug"], body.model_dump())
     return {"ok": True, "id": fid}
 
 
-@app.put("/api/org/faqs/{faq_id}")
-def org_faq_update(request: Request, faq_id: str, body: FaqIn):
+@app.put("/api/org/knowledge/{fact_id}")
+def org_fact_update(request: Request, fact_id: str, body: FactIn):
     u = _require_org(request)
     d = body.model_dump()
-    d["id"] = faq_id                    # INSERT OR REPLACE on same id
-    store.add_faq(u["org_slug"], d, "manual")
-    return {"ok": True, "id": faq_id}
+    d["id"] = fact_id                   # INSERT OR REPLACE on same id
+    store.add_fact(u["org_slug"], d, "manual")
+    return {"ok": True, "id": fact_id}
 
 
-@app.delete("/api/org/faqs/{faq_id}")
-def org_faq_del(request: Request, faq_id: str):
+@app.delete("/api/org/knowledge/{fact_id}")
+def org_fact_del(request: Request, fact_id: str):
     u = _require_org(request)
-    return {"ok": store.delete_faq(u["org_slug"], faq_id)}
+    return {"ok": store.delete_fact(u["org_slug"], fact_id)}
 
 
 # --- teach: paste/upload content → staged draft FAQs → apply --------
@@ -341,10 +388,10 @@ _ESSENTIAL = [
 
 def _coverage_haystack(slug: str, extra: str) -> str:
     """Everything the org already knows — this doc + its existing
-    FAQs — lowercased for checklist probing."""
+    knowledge — lowercased for checklist probing."""
     parts = [extra]
-    parts += [f"{r['q_am']} {r['a_am']} {r['q_en']} {r['a_en']}"
-              for r in store.faq_rows(slug)]
+    parts += [f"{r['text_am']} {r['text_en']}"
+              for r in store.knowledge_rows(slug)]
     return " ".join(parts).lower()
 
 
@@ -366,23 +413,17 @@ def _teach_llm(text: str) -> str:
 
 
 def _line_facts(text: str) -> list[dict]:
-    """Fact-preserving fallback: make one staged FAQ per substantive
-    source line, answer copied verbatim so a weak LLM can't invent."""
+    """Fact-preserving fallback: one staged row per substantive source
+    line, copied verbatim so a weak LLM can't invent."""
     from .detect import detect_lang
     out = []
     for line in re.split(r"\r?\n", text):
         s = " ".join(line.strip().split())
         if len(s) < 12:
             continue
-        if detect_lang(s) == "am":
-            out.append({"category": "line-fact", "q_am":
-                        "ስለዚህ መረጃ ምን ይነግረኛል?", "a_am": s,
-                        "q_en": "", "a_en": ""})
-        else:
-            out.append({"category": "line-fact", "q_am": "",
-                        "a_am": "", "q_en":
-                        "What does the document say about: " + s[:90] + "?",
-                        "a_en": s})
+        row = {"category": "line-fact", "text_en": "", "text_am": ""}
+        row["text_am" if detect_lang(s) == "am" else "text_en"] = s
+        out.append(row)
         if len(out) >= 15:
             break
     return out
@@ -392,15 +433,17 @@ class TeachIn(BaseModel):
     text: str
 
 
-def _parse_faqs(raw: str) -> list[dict]:
+def _parse_facts(raw: str) -> list[dict]:
     rows = []
     try:                                     # clean JSON of any shape
         obj = json.loads(raw)
         if isinstance(obj, list):
             rows = obj
         elif isinstance(obj, dict):
-            rows = obj.get("faqs") or ([obj] if "q_am" in obj
-                                       or "q_en" in obj else [])
+            rows = (obj.get("facts") or obj.get("faqs")
+                    or ([obj] if any(k in obj for k in
+                        ("text_en", "text_am", "q_am", "q_en",
+                         "a_am", "a_en")) else []))
     except Exception:
         i, j = raw.find("["), raw.rfind("]")  # prose-wrapped array
         if 0 <= i < j:
@@ -418,22 +461,22 @@ def _parse_faqs(raw: str) -> list[dict]:
     for r in rows:
         if not isinstance(r, dict):
             continue
-        q = (r.get("q_en") or r.get("q_am") or "").strip()
-        if not q or q.lower() in seen:
+        # legacy q/a output folds into the fact text — "Q — A"
+        en = (r.get("text_en") or "").strip() or " — ".join(
+            t for t in (r.get("q_en", "").strip(),
+                        r.get("a_en", "").strip()) if t)
+        am = (r.get("text_am") or "").strip() or " — ".join(
+            t for t in (r.get("q_am", "").strip(),
+                        r.get("a_am", "").strip()) if t)
+        key = (en or am).lower()
+        if not key or key in seen:
             continue                     # dedupe — small models loop
-        seen.add(q.lower())
-        row = {"category": str(r.get("category", "")),
-               "q_am": str(r.get("q_am", "")),
-               "a_am": str(r.get("a_am", "")),
-               "q_en": str(r.get("q_en", "")),
-               "a_en": str(r.get("a_en", ""))}
-        # junk guard: model echoing the question as its own answer,
-        # or emitting a question with no answer at all
-        if not (row["a_am"] or row["a_en"]) or \
-                row["a_en"].strip().rstrip("?").lower() == \
-                row["q_en"].strip().rstrip("?").lower():
+        seen.add(key)
+        # junk guard: a 'fact' that's only a question carries nothing
+        if len((en or am).strip().rstrip("?").strip()) < 4:
             continue
-        out.append(row)
+        out.append({"category": str(r.get("category", "")),
+                    "text_en": en, "text_am": am})
     return out[:20]
 
 
@@ -461,8 +504,9 @@ def _explicit_faqs(text: str) -> list[dict]:
         a = " ".join(ans).strip()
         a = re.sub(r"^A[:.]\s*", "", a)
         if len(a) > 20:
-            out.append({"category": "faq", "q_am": "", "a_am": "",
-                        "q_en": m.group(1).strip(), "a_en": a})
+            out.append({"category": "faq",
+                        "text_en": f"{m.group(1).strip()} — {a}",
+                        "text_am": ""})
         if len(out) >= 15:
             break
     return out
@@ -476,7 +520,7 @@ def _answer_tokens(s: str) -> frozenset:
 def _degenerate(rows: list[dict]) -> bool:
     """True when rows parrot each other — the classic small-model
     collapse ('አንድ አምጥታ አማካይ አስተዋሕዶ' repeated across entries)."""
-    sets = [_answer_tokens(f"{r['a_am']} {r['a_en']}") for r in rows]
+    sets = [_answer_tokens(f"{r['text_am']} {r['text_en']}") for r in rows]
     sets = [s for s in sets if len(s) >= 4]
     if len(sets) < 3:
         return False
@@ -496,11 +540,10 @@ def _fill_side(rows: list[dict], src_l: str, dst_l: str,
                model: str, dst_name: str) -> None:
     """Translate rows that have the src side but lack the dst side."""
     need = [r for r in rows
-            if (r[f"q_{src_l}"] or r[f"a_{src_l}"])
-            and not (r[f"q_{dst_l}"] or r[f"a_{dst_l}"])]
+            if r[f"text_{src_l}"] and not r[f"text_{dst_l}"]]
     if not need:
         return
-    src = [{"q": r[f"q_{src_l}"], "a": r[f"a_{src_l}"]} for r in need]
+    src = [{"text": r[f"text_{src_l}"]} for r in need]
     try:
         raw = llm.chat([
             {"role": "system",
@@ -508,19 +551,19 @@ def _fill_side(rows: list[dict], src_l: str, dst_l: str,
             {"role": "user",
              "content": json.dumps(src, ensure_ascii=False)}],
             model=model, max_tokens=3200, json_mode=True)
-        outs = (json.loads(raw).get("faqs")) or []
+        outs = (json.loads(raw).get("facts")) or []
         for r, t in zip(need, outs):
             if isinstance(t, dict):
-                r[f"q_{dst_l}"] = r[f"q_{dst_l}"] or str(t.get("q", ""))
-                r[f"a_{dst_l}"] = r[f"a_{dst_l}"] or str(t.get("a", ""))
+                r[f"text_{dst_l}"] = r[f"text_{dst_l}"] or \
+                    str(t.get("text", ""))
     except Exception:
         log.exception("draft %s translation failed — rows stay %s-only",
                       dst_l, src_l)
 
 
 def _translate_rows(rows: list[dict]) -> list[dict]:
-    """Every draft ends bilingual: fill q_am/a_am from EN via the AM
-    model (translates reliably), and q_en/a_en from AM via the EN model.
+    """Every draft ends bilingual: fill text_am from EN via the AM
+    model (translates reliably), and text_en from AM via the EN model.
     Best-effort — failed sides stay empty rather than risk junk."""
     _fill_side(rows, "en", "am", config.MODEL or config.MODEL_AM,
                "Amharic")
@@ -533,7 +576,7 @@ def _teach(slug: str, text: str) -> dict:
     rows = _explicit_faqs(text)
     if len(rows) < 3:                    # no structured FAQ section
         raw = _teach_llm(text)
-        rows = _parse_faqs(raw)
+        rows = _parse_facts(raw)
         if _degenerate(rows):            # model collapsed — don't
             rows = []                    # stage parroted nonsense
     if len(rows) < 3:
@@ -545,7 +588,7 @@ def _teach(slug: str, text: str) -> dict:
 @app.post("/api/org/teach")
 def org_teach(request: Request, body: TeachIn):
     """Draft FAQs from pasted text — staged, nothing saved until
-    the owner applies via /api/org/faqs/bulk."""
+    the owner applies via /api/org/knowledge/bulk."""
     u = _require_org(request)
     return _teach(u["org_slug"], body.text)
 
@@ -621,26 +664,26 @@ async def org_teach_file(request: Request, file: UploadFile):
     return {**_teach(u["org_slug"], text), "chars": len(text)}
 
 
-class BulkFaqIn(BaseModel):
-    faqs: list[FaqIn]
+class BulkFactsIn(BaseModel):
+    facts: list[FactIn]
     source: str = "teach"
 
 
-@app.post("/api/org/faqs/bulk")
-def org_faqs_bulk(request: Request, body: BulkFaqIn):
+@app.post("/api/org/knowledge/bulk")
+def org_facts_bulk(request: Request, body: BulkFactsIn):
     u = _require_org(request)
     slug = u["org_slug"]
-    existing = {(r["q_en"] or r["q_am"]).strip().lower()
-                for r in store.faq_rows(slug)}
+    existing = {(r["text_en"] or r["text_am"]).strip().lower()
+                for r in store.knowledge_rows(slug)}
     ids, dupes = [], 0
-    for f in body.faqs:
+    for f in body.facts:
         d = f.model_dump()
-        key = (d.get("q_en") or d.get("q_am") or "").strip().lower()
+        key = (d.get("text_en") or d.get("text_am") or "").strip().lower()
         if key and key in existing:
             dupes += 1
             continue
         existing.add(key)
-        ids.append(store.add_faq(slug, d, body.source))
+        ids.append(store.add_fact(slug, d, body.source))
     return {"ok": True, "added": len(ids), "skipped_dupes": dupes,
             "ids": ids}
 
@@ -657,8 +700,8 @@ def org_teach_ask(request: Request, body: TeachAskIn):
     u = _require_org(request)
     slug = u["org_slug"]
     hits = get_store(slug).search(body.question, k=2)
-    return {"hits": [{"q_am": h.q_am, "a_am": h.a_am,
-                      "q_en": h.q_en, "a_en": h.a_en} for h in hits],
+    return {"hits": [{"text_am": h.text_am, "text_en": h.text_en,
+                      "id": h.id} for h in hits],
             "missing": _missing(slug, body.question)}
 
 
@@ -671,7 +714,7 @@ def ticket_list(request: Request, status: str = "open"):
 class ResolveIn(BaseModel):
     answer: str
     answered_by: str = "staff"
-    add_to_faq: bool = False
+    add_to_knowledge: bool = False
 
 
 @app.post("/api/tickets/{ticket_id}/resolve")
@@ -681,11 +724,11 @@ def ticket_resolve(request: Request, ticket_id: int, body: ResolveIn):
                         body.answered_by or u["phone"])
     if not t:
         return {"ok": False, "error": "ticket not found"}
-    if body.add_to_faq:
-        store.add_faq(t["biz"], {
+    if body.add_to_knowledge:
+        store.add_fact(t["biz"], {
             "id": f"ticket-{ticket_id}", "category": "answered",
-            "q_am": t["question"], "a_am": body.answer,
-            "q_en": t["question"], "a_en": body.answer}, "ticket")
+            "text_am": f"{t['question']} — {body.answer}",
+            "text_en": f"{t['question']} — {body.answer}"}, "ticket")
     return {"ok": True}
 
 
