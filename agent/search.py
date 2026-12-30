@@ -4,6 +4,7 @@ matches. The LLM only extracts intent; code decides when to search.
 """
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -15,6 +16,26 @@ from agent.prompts import (ASK_RESPOND, ASK_SCHEMA, ASK_SYSTEM,
                            KIND_LABEL)
 
 _SEARCH_FIELDS = ("area", "bedrooms", "make", "model")
+
+# city-level names — listings store neighbourhoods, so these
+# mean "don't filter by place", not a substring to match
+_CITY_WORDS = {"addis ababa", "addis", "aa"}
+
+# words that can actually pin a kind — if llama returns a kind
+# but the message has none of these, it guessed
+_KIND_WORDS = {"house", "houses", "home", "apartment", "villa",
+               "condo", "car", "cars", "vehicle", "auto",
+               "bedroom", "bedrooms", "studio", "flat",
+               "office", "land", "property"}
+
+
+def _kind_is_a_guess(text: str, data: dict) -> bool:
+    """True when llama returned a kind but the message gives it
+    no basis — 'rent', 'i want to rent', 'something to buy'."""
+    if not data.get("kind"):
+        return False
+    words = set(re.sub(r"[^a-z ]", "", text.lower()).split())
+    return not (words & _KIND_WORDS)
 
 
 def _card(r: dict) -> str:
@@ -71,14 +92,14 @@ class SearchSession:
         service and ask which they want, rather than dumping
         raw cards."""
         counts = []
+        self.last_results = []
         for kind in store.KIND_TABLES:
-            rows = store.search(kind, limit=11)
+            rows = store.search(kind, limit=10000)
             self.last_results += rows
             if rows:
-                n = len(rows)
-                label = KIND_LABEL[kind] + ("" if n == 1 else "s")
-                counts.append(f"{n}+ {label}" if n > 10
-                              else f"{n} {label}")
+                label = KIND_LABEL[kind] + ("" if len(rows) == 1
+                                          else "s")
+                counts.append(f"{len(rows)} {label}")
         if not counts:
             return "No listings yet — be the first to post one!"
         return ("Right now we have " + ", ".join(counts) +
@@ -102,9 +123,18 @@ class SearchSession:
     def step(self, text: str) -> str:
         self.history.append({"role": "user", "content": text})
         data = self._extract()
+        guessed = _kind_is_a_guess(text, data)
+        if guessed:
+            data["kind"] = None          # don't trust a guess
         for f in _SEARCH_FIELDS + ("kind",):
             if data.get(f):
                 self.filters[f] = data[f]
+        # 'addis ababa' is the city — listings store neighbourhoods,
+        # so it means 'everywhere', not a filter
+        if (self.filters.get("area") or "").lower().strip() \
+                in _CITY_WORDS:
+            self.filters["area"] = None
+            data["search_now"] = True
         if data.get("wider"):
             self.filters["area"] = None   # "anywhere" drops the
                                           # place filter only
@@ -124,7 +154,7 @@ class SearchSession:
                      "What are you looking for — a house to rent, "
                      "a house to buy, a car to rent, or a car "
                      "to buy?")
-        elif not actionable:
+        elif not actionable and not guessed:
             # extraction gave nothing the pipeline can use —
             # let the model respond naturally instead of repeating
             reply = self._respond()

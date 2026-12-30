@@ -254,6 +254,33 @@ def test_search_now_without_kind_asks_kind():
     assert "looking for" in r
 
 
+def test_vague_rent_does_not_trust_llama_guess():
+    """'rent' alone is ambiguous — llama may still guess
+    house_rent; the code-side guard must drop it."""
+    _llm(json.dumps({"kind": "house_rent"}))   # model guessed
+    ss = SearchSession()
+    r = ss.step("rent")
+    assert ss.filters["kind"] is None
+    assert "looking for" in r
+
+
+def test_specific_word_allows_kind():
+    _llm(json.dumps({"kind": "house_rent", "area": "Bole"}))
+    ss = SearchSession()
+    r = ss.step("house to rent in bole")       # real kind word
+    assert ss.filters["kind"] == "house_rent"
+
+
+def test_city_name_means_everywhere():
+    _seed()
+    _llm(json.dumps({"kind": "house_rent", "area": "Addis Ababa",
+                     "search_now": True}))
+    ss = SearchSession()
+    r = ss.step("houses in addis ababa")
+    assert ss.filters["area"] is None
+    assert "Found 2" in r                      # all of them
+
+
 def test_followup_sees_last_results():
     _seed()
     _llm(json.dumps({"kind": "house_rent", "area": "Bole",
