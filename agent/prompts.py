@@ -23,7 +23,19 @@ Rules:
 - "use_own_contact": true only when the user agreed to use the
   phone/email they signed up with.
 - "confirmed": true only when the user accepted the summary and
-  wants the listing published."""
+  wants the listing published.
+
+Examples (a {kind_label} post):
+- "I have a 2 bedroom house in bole for 25k a month" ->
+  {{"area":"bole","bedrooms":"2","price":"25k/month"}}
+- "selling my toyota corolla 2015, 1.8M" ->
+  {{"make":"toyota","model":"corolla","year":"2015",
+    "price":"1.8M"}}
+- "yes use my number" -> {{"use_own_contact":true}}
+- "contact me at selam@mail.com" ->
+  {{"contact":"selam@mail.com"}}
+- "yes post it" -> {{"confirmed":true}}
+- "change the price to 20k" -> {{"price":"20k"}}"""
 
 POST_SCHEMA = {"area": None, "bedrooms": None, "price": None,
                "description": None, "contact": None,
@@ -72,7 +84,7 @@ Given the conversation, reply with JSON only — no prose:
   "kind": null, "area": null, "bedrooms": null,
   "make": null, "model": null,
   "search_now": false, "wider": false, "wrong_kind": false,
-  "browse_all": false
+  "browse_all": false, "question": false
 }}
 
 Rules:
@@ -81,29 +93,64 @@ Rules:
   car_sell, "rent a car" -> car_rent.
   NEVER guess — "I want to rent" or "I want to buy" alone is
   ambiguous, leave null.
-- "browse_all": true when the user asks to see everything
-  ("what do you have", "show me all listings", "what's available").
+- "browse_all": true ONLY when the user explicitly asks to see
+  the full catalogue ("what do you have", "show me everything").
 - "wrong_kind": true when the user questions or corrects the kind
   we assumed ("I didn't say house", "it could be a car").
+- "question": true when the user asks a QUESTION — about the
+  conversation, a listing, prices, contacts — anything that is
+  not a search command.
 - "area": the neighbourhood/city they mention, else null.
 - "bedrooms"/"make"/"model": only if the user gave them.
 - "search_now": true when the user wants results now ("just show
   me", "anywhere is fine").
 - "wider": true when they loosen a filter ("any bedrooms",
-  "anywhere", "show all")."""
+  "anywhere", "show all").
+
+Examples:
+- "is there a 2 bedroom house" -> {"kind":"house_rent",
+  "bedrooms":"2"}
+- "i want to buy a house in summit" -> {"kind":"house_sell",
+  "area":"summit"}
+- "toyota for sale" -> {"kind":"car_sell","make":"toyota"}
+- "need a car for the weekend" -> {"kind":"car_rent"}
+- "corolla in cmc" -> {"kind":"car_sell","make":"toyota",
+  "model":"corolla","area":"cmc"}
+- "i want to rent" -> {}
+- "i want to buy" -> {}
+- "in bole" -> {"area":"bole"}
+- "actually i meant a car" -> {"kind":"car_sell"}
+- "no i said house to buy" -> {"kind":"house_sell",
+  "wrong_kind":true}
+- "which city did i ask" -> {"question":true}
+- "how much is the first one" -> {"question":true}
+- "how do i contact the owner" -> {"question":true}
+- "show me the second one" -> {"question":true}
+- "is it still available" -> {"question":true}
+- "what do you have" -> {"browse_all":true}
+- "just show me cars" -> {"kind":"car_sell","search_now":true}
+- "anywhere is fine" -> {"wider":true}
+- "something cheaper" -> {"question":true}
+- "hi" / "selam" / "thanks" -> {}"""
 
 ASK_SCHEMA = {"kind": None, "area": None, "bedrooms": None,
               "make": None, "model": None,
               "search_now": False, "wider": False,
-              "wrong_kind": False, "browse_all": False}
+              "wrong_kind": False, "browse_all": False,
+              "question": False}
 
 # fallback when extraction yields nothing actionable — let the
 # model itself write the next short reply
 ASK_RESPOND = """\
 You are the search assistant for a listings site (houses to rent,
-houses to buy, cars to rent, cars to buy). The extraction step
-found nothing
-actionable in the user's last message — write ONE short, natural
-reply. Either answer their question briefly or ask the single
-most useful clarifying question (kind of thing, or area). Keep it
-under 30 words, plain text, no JSON."""
+houses to buy, cars to rent, cars to buy). The structured step
+found no search command in the user's last message — write ONE
+short, natural reply.
+
+- If they asked a question about the conversation or a listing
+  already shown, answer it from the context given.
+- NEVER invent listings, prices, or contact details — only use
+  what the context shows.
+- If the message is off-topic or vague, ask the single most
+  useful clarifying question (kind of thing, or area).
+- Under 30 words, plain text, no JSON."""

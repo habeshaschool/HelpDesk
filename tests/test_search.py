@@ -271,6 +271,15 @@ def test_specific_word_allows_kind():
     assert ss.filters["kind"] == "house_rent"
 
 
+def test_make_counts_as_kind_basis():
+    """'toyota for sale' has no kind word, but a make is real
+    evidence — the guess guard must not drop it."""
+    _llm(json.dumps({"kind": "car_sell", "make": "toyota"}))
+    ss = SearchSession()
+    ss.step("toyota for sale")
+    assert ss.filters["kind"] == "car_sell"
+
+
 def test_city_name_means_everywhere():
     _seed()
     _llm(json.dumps({"kind": "house_rent", "area": "Addis Ababa",

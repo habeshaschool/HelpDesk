@@ -66,7 +66,7 @@ class PostSession:
                          "\n".join(f"{m['role']}: {m['content']}"
                                    for m in self.history[-12:]))},
         ]
-        out = _extract_json(llm.chat(msgs))
+        out = _extract_json(llm.chat(msgs, json_mode=True))
         return {**POST_SCHEMA, **{k: v for k, v in out.items()
                                  if k in POST_SCHEMA}}
 

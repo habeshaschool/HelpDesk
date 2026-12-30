@@ -49,6 +49,9 @@ def init() -> None:
                       f"({_KIND_CORE}{_KIND_EXTRA[kind]})")
         c.execute("""CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY, value TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS tg_links (
+            chat_id TEXT PRIMARY KEY, user_id INTEGER,
+            created REAL)""")
 
 
 # ---------- users / sessions ----------
@@ -122,6 +125,25 @@ def user_for(token: str | None) -> dict | None:
 def drop_session(token: str) -> None:
     with _conn() as c:
         c.execute("DELETE FROM sessions WHERE token=?", (token,))
+
+
+def tg_link(chat_id: str, user_id: int) -> None:
+    """Bind a telegram chat to an app user — 'login' for the bot."""
+    with _conn() as c:
+        c.execute("INSERT OR REPLACE INTO tg_links VALUES (?,?,?)",
+                  (chat_id, user_id, time.time()))
+
+
+def tg_user(chat_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute(
+            "SELECT u.* FROM users u JOIN tg_links t "
+            "ON t.user_id=u.id WHERE t.chat_id=?", (chat_id,)).fetchone()
+    if not r:
+        return None
+    u = dict(r)
+    u.pop("pw_hash", None)
+    return u
 
 
 def get_setting(key: str, default: str = "") -> str:

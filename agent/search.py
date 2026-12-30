@@ -31,9 +31,12 @@ _KIND_WORDS = {"house", "houses", "home", "apartment", "villa",
 
 def _kind_is_a_guess(text: str, data: dict) -> bool:
     """True when llama returned a kind but the message gives it
-    no basis — 'rent', 'i want to rent', 'something to buy'."""
+    no basis — 'rent', 'i want to rent', 'something to buy'.
+    A make/model or a kind word is basis; neither means guess."""
     if not data.get("kind"):
         return False
+    if data.get("make") or data.get("model"):
+        return False                    # 'toyota for sale' is real
     words = set(re.sub(r"[^a-z ]", "", text.lower()).split())
     return not (words & _KIND_WORDS)
 
@@ -66,18 +69,22 @@ class SearchSession:
                          "\n".join(f"{m['role']}: {m['content']}"
                                    for m in self.history[-12:]))},
         ]
-        out = _extract_json(llm.chat(msgs))
+        out = _extract_json(llm.chat(msgs, json_mode=True))
         return {**ASK_SCHEMA, **{k: v for k, v in out.items()
                                  if k in ASK_SCHEMA}}
 
     def _respond(self) -> str:
-        """Extraction found nothing — let the model phrase the
-        reply so the agent never goes blank on odd input."""
+        """Extraction found nothing (or it's a question about the
+        conversation) — let the model phrase the reply with the
+        filters AND last shown listings as context."""
+        shown = [{"title": r.get("title"), "area": r.get("area"),
+                  "price": r.get("price"), "contact": r.get("contact")}
+                 for r in self.last_results[:6]]
         msgs = [
             {"role": "system", "content": ASK_RESPOND},
             {"role": "user",
-             "content": ("Already known: "
-                         f"{json.dumps(self.filters)}\n\n"
+             "content": (f"Filters so far: {json.dumps(self.filters)}\n"
+                         f"Listings last shown: {json.dumps(shown)}\n\n"
                          "Conversation:\n" +
                          "\n".join(f"{m['role']}: {m['content']}"
                                    for m in self.history[-12:]))},
@@ -154,9 +161,10 @@ class SearchSession:
                      "What are you looking for — a house to rent, "
                      "a house to buy, a car to rent, or a car "
                      "to buy?")
-        elif not actionable and not guessed:
-            # extraction gave nothing the pipeline can use —
-            # let the model respond naturally instead of repeating
+        elif data.get("question") or \
+                (not actionable and not guessed):
+            # a question about the conversation/listings, or input
+            # the pipeline can't use — the model writes the reply
             reply = self._respond()
         elif not self.filters["kind"]:
             reply = ("What are you looking for — a house to rent, "

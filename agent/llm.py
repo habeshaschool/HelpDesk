@@ -8,15 +8,18 @@ import config
 
 
 def chat(messages: list[dict], model: str | None = None,
-         max_tokens: int = 400, timeout: int = 120) -> str:
+         max_tokens: int = 400, timeout: int = 120,
+         json_mode: bool = False) -> str:
     """messages = [{role, content}] → assistant text or ""."""
+    body = {"model": model or config.MODEL,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": 0.1,
+            "stream": False}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
     r = httpx.post(f"{config.LLM_BASE_URL}/v1/chat/completions",
-                   json={"model": model or config.MODEL,
-                         "messages": messages,
-                         "max_tokens": max_tokens,
-                         "temperature": 0.1,
-                         "stream": False},
-                   timeout=timeout)
+                   json=body, timeout=timeout)
     if r.status_code != 200:
         return ""
     return r.json()["choices"][0]["message"]["content"].strip()
