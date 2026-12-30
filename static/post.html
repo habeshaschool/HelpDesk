@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf8"><title>Post — RentLink</title></head>
+<body>
+<h2>Post a listing</h2>
+<p id="who"></p>
+<p>The posting agent arrives in step 3 — you're logged in.</p>
+<button onclick="out()">Log out</button>
+<script>
+fetch("/api/me").then(r=>r.ok?r.json():location.href="/login")
+ .then(u=>who.textContent="Signed in as "+(u.phone||u.email));
+async function out(){await fetch("/api/logout",{method:"POST"});
+ location.href="/login";}
+</script></body></html>

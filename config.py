@@ -1,0 +1,10 @@
+"""Configuration — .env + env vars, flat and small."""
+import os
+
+from dotenv import load_dotenv
+load_dotenv()
+
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434")
+MODEL = os.getenv("MODEL", "llama3.1:8b")
+DB_PATH = os.getenv("DB_PATH", "app.db")
+PORT = int(os.getenv("PORT", "8300"))

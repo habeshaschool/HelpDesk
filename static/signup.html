@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf8"><title>Sign up — RentLink</title>
+<style>
+body{font-family:sans-serif;max-width:360px;margin:60px auto;padding:0 16px}
+input,button{width:100%;padding:10px;margin:6px 0;box-sizing:border-box}
+.hint{color:#666;font-size:13px}.err{color:#c00}
+</style></head><body>
+<h2>Create account</h2>
+<p class="hint">Give a phone number or an email — either one works as your login.</p>
+<input id="phone" placeholder="Phone (e.g. 0911...)">
+<div class="hint" style="text-align:center">— or —</div>
+<input id="email" placeholder="Email">
+<input id="pw" type="password" placeholder="Password">
+<button onclick="go()">Sign up</button>
+<p class="err" id="err"></p>
+<p class="hint">Have an account? <a href="/login">Log in</a></p>
+<script>
+async function go(){
+  const r = await fetch("/api/signup",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({phone:phone.value,email:email.value,password:pw.value})});
+  if(r.ok) location.href="/post";
+  else err.textContent=(await r.json()).detail||"failed";
+}
+</script></body></html>
