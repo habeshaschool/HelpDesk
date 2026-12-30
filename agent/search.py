@@ -133,16 +133,7 @@ class SearchSession:
                                     "name": n,
                                     "arguments": json.dumps(a)}}
                                for i, (n, a) in enumerate(emb)]}
-                    self.history.append(msg)
-                    for tc in msg["tool_calls"]:
-                        fn = tc["function"]
-                        self.history.append({
-                            "role": "tool",
-                            "tool_call_id": tc["id"],
-                            "content": self._run_tool(
-                                fn["name"],
-                                json.loads(fn["arguments"]))})
-                    continue
+            if not msg.get("tool_calls"):
                 reply = (msg.get("content") or "").strip()
                 if not reply:
                     reply = "Could you say that another way?"
