@@ -24,12 +24,14 @@ _KIND_CORE = """
 
 KIND_TABLES = {
     "house_rent": "house_rent",   # + bedrooms
+    "house_sell": "house_sell",   # + bedrooms
     "car_rent":   "car_rent",     # + make model year
     "car_sell":   "car_sell",     # + make model year mileage
 }
 
 _KIND_EXTRA = {
     "house_rent": ", bedrooms TEXT",
+    "house_sell": ", bedrooms TEXT",
     "car_rent":   ", make TEXT, model TEXT, year TEXT",
     "car_sell":   ", make TEXT, model TEXT, year TEXT, mileage TEXT",
 }

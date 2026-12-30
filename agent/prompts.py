@@ -9,12 +9,15 @@ only — no prose, no markdown:
 {{
   "area": "...", "bedrooms": "...", "price": "...",
   "description": "...", "contact": "...",
+  "make": "...", "model": "...", "year": "...",
+  "mileage": "...",
   "use_own_contact": false, "confirmed": false
 }}
 
 Rules:
 - A field's value goes in only if the user provided it this
-  conversation; otherwise null. "bedrooms" may be a number or words.
+  conversation; otherwise null. "bedrooms" may be a number or
+  words. Car fields stay null for house listings and vice versa.
 - "description": a short plain summary of what they offer.
 - "contact": a phone or email the user typed — never invent one.
 - "use_own_contact": true only when the user agreed to use the
@@ -24,19 +27,24 @@ Rules:
 
 POST_SCHEMA = {"area": None, "bedrooms": None, "price": None,
                "description": None, "contact": None,
+               "make": None, "model": None, "year": None,
+               "mileage": None,
                "use_own_contact": False, "confirmed": False}
 
 KIND_LABEL = {"house_rent": "house-rental",
+              "house_sell": "house-sale",
               "car_rent": "car-rental",
               "car_sell": "car-sale"}
 
 REQUIRED = {"house_rent": ("area", "price", "description"),
+            "house_sell": ("area", "price", "description"),
             "car_rent":   ("area", "price", "description",
                            "make", "model"),
             "car_sell":   ("area", "price", "description",
                            "make", "model")}
 
 OPTIONAL = {"house_rent": ("bedrooms", "contact"),
+            "house_sell": ("bedrooms", "contact"),
             "car_rent":   ("year", "contact"),
             "car_sell":   ("year", "mileage", "contact")}
 
@@ -56,8 +64,8 @@ ASK = {
 
 ASK_SYSTEM = """\
 You help a visitor find a listing. Available kinds:
-house_rent (house to rent), car_rent (car to rent),
-car_sell (car to buy).
+house_rent (house to rent), house_sell (house to buy),
+car_rent (car to rent), car_sell (car to buy).
 
 Given the conversation, reply with JSON only — no prose:
 {{
@@ -69,8 +77,10 @@ Given the conversation, reply with JSON only — no prose:
 
 Rules:
 - "kind": infer it from what they want — "house to rent" ->
-  house_rent, "car to buy" -> car_sell, "rent a car" -> car_rent.
-  NEVER guess — "I want to rent" alone is ambiguous, leave null.
+  house_rent, "house to buy" -> house_sell, "car to buy" ->
+  car_sell, "rent a car" -> car_rent.
+  NEVER guess — "I want to rent" or "I want to buy" alone is
+  ambiguous, leave null.
 - "browse_all": true when the user asks to see everything
   ("what do you have", "show me all listings", "what's available").
 - "wrong_kind": true when the user questions or corrects the kind
@@ -91,7 +101,8 @@ ASK_SCHEMA = {"kind": None, "area": None, "bedrooms": None,
 # model itself write the next short reply
 ASK_RESPOND = """\
 You are the search assistant for a listings site (houses to rent,
-cars to rent, cars to buy). The extraction step found nothing
+houses to buy, cars to rent, cars to buy). The extraction step
+found nothing
 actionable in the user's last message — write ONE short, natural
 reply. Either answer their question briefly or ask the single
 most useful clarifying question (kind of thing, or area). Keep it

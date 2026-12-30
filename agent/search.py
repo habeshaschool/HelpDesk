@@ -122,14 +122,16 @@ class SearchSession:
         elif data.get("wrong_kind") and not self.filters["kind"]:
             reply = ("You're right — I shouldn't have guessed. "
                      "What are you looking for — a house to rent, "
-                     "a car to rent, or a car to buy?")
+                     "a house to buy, a car to rent, or a car "
+                     "to buy?")
         elif not actionable:
             # extraction gave nothing the pipeline can use —
             # let the model respond naturally instead of repeating
             reply = self._respond()
         elif not self.filters["kind"]:
             reply = ("What are you looking for — a house to rent, "
-                     "a car to rent, or a car to buy?")
+                     "a house to buy, a car to rent, or a car "
+                     "to buy?")
         elif not self.filters.get("area") and not \
                 data.get("search_now") and not data.get("wider"):
             reply = (f"Looking for a {KIND_LABEL[self.filters['kind']]}. "
