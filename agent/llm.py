@@ -23,3 +23,22 @@ def chat(messages: list[dict], model: str | None = None,
     if r.status_code != 200:
         return ""
     return r.json()["choices"][0]["message"]["content"].strip()
+
+
+def chat_full(messages: list[dict], tools: list[dict] | None = None,
+              model: str | None = None, max_tokens: int = 400,
+              timeout: int = 120) -> dict:
+    """Raw message incl. tool_calls — the agent loop needs the
+    whole message, not just text."""
+    body = {"model": model or config.MODEL,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": 0.1,
+            "stream": False}
+    if tools:
+        body["tools"] = tools
+    r = httpx.post(f"{config.LLM_BASE_URL}/v1/chat/completions",
+                   json=body, timeout=timeout)
+    if r.status_code != 200:
+        return {"role": "assistant", "content": ""}
+    return r.json()["choices"][0]["message"]

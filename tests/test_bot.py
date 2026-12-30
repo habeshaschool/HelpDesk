@@ -21,8 +21,16 @@ def _clean():
 
 
 def _llm(*payloads):
+    """Post agent still extracts via llm.chat (JSON strings)."""
     out = iter(payloads)
     llm.chat = lambda *a, **k: next(out, "{}")
+
+
+def _say(*texts):
+    """Search agent replies via chat_full (message dicts)."""
+    out = iter(texts)
+    llm.chat_full = lambda *a, **k: {
+        "role": "assistant", "content": next(out, "")}
 
 
 CHAT = "555"
@@ -33,9 +41,9 @@ def test_start_greets():
 
 
 def test_plain_text_goes_to_search():
-    _llm(json.dumps({"kind": "house_rent", "area": "Bole"}))
+    _say("Houses in Bole coming up.")
     r = bot._handle(CHAT, "house in bole")
-    assert "area" in r.lower() or "Found" in r
+    assert "Bole" in r
 
 
 def test_post_requires_login():
@@ -142,8 +150,7 @@ def test_done_post_clears_session():
 
 
 def test_unknown_command_searches():
-    _llm(json.dumps({"browse_all": True}))
+    _say("We have houses and cars — what do you need?")
     r = bot._handle(CHAT, "/whatever hello")
     # unknown slash text falls through to search
-    assert "have" in r.lower() or "No listings" in r or \
-        "looking for" in r.lower()
+    assert "houses" in r

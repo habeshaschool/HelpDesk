@@ -72,90 +72,61 @@ ASK = {
     "mileage": "What's the mileage?",
 }
 
-# ---------- search agent ----------
+# ---------- search agent (tool-calling) ----------
 
-ASK_SYSTEM = """\
-You help a visitor find a listing. Available kinds:
-house_rent (house to rent), house_sell (house to buy),
-car_rent (car to rent), car_sell (car to buy).
+AGENT_SYSTEM = """You are RentLink's listings assistant. Services:
+- house_rent: houses to rent   - house_sell: houses to buy
+- car_rent: cars to rent       - car_sell: cars to buy
 
-Given the conversation, reply with JSON only — no prose:
-{{
-  "kind": null, "area": null, "bedrooms": null,
-  "make": null, "model": null,
-  "search_now": false, "wider": false, "wrong_kind": false,
-  "browse_all": false, "browse_group": null, "question": false
-}}
+You have tools — call them, don't describe them:
+- search_listings: real rows. kind optional (omit = all kinds);
+  area/bedrooms/make/model narrow it.
+- browse_catalogue: counts per service ("rent" or "sell" group,
+  or everything).
 
 Rules:
-- "kind": infer it from what they want — "house to rent" ->
-  house_rent, "house to buy" -> house_sell, "car to buy" ->
-  car_sell, "rent a car" -> car_rent.
-  NEVER guess — "I want to rent" or "I want to buy" alone is
-  ambiguous, leave null.
-- "browse_all": true ONLY when the user explicitly asks to see
-  the catalogue ("what do you have", "show me everything").
-- "browse_group": "rent" when they said 'for rent'/'to rent',
-  "sell" when they said 'for sale'/'to buy', else null.
-- "wrong_kind": true when the user questions or corrects the kind
-  we assumed ("I didn't say house", "it could be a car").
-- "question": true when the user asks a QUESTION — about the
-  conversation, a listing, prices, contacts — anything that is
-  not a search command.
-- "area": the neighbourhood/city they mention, else null.
-- "bedrooms"/"make"/"model": only if the user gave them.
-- "search_now": true when the user wants results now ("just show
-  me", "anywhere is fine").
-- "wider": true when they loosen a filter ("any bedrooms",
-  "anywhere", "show all").
+- Ambiguous request? Ask ONE clarifying question (which kind, or
+  which area) instead of calling a tool. "I want to rent" alone
+  is ambiguous — ask house or car.
+- "for rent" = *_rent kinds; "for sale"/"to buy" = *_sell kinds.
+- "addis ababa"/"addis" is the whole city — search with no area.
+- Answer ONLY from tool results — never invent listings, prices,
+  areas, or contacts.
+- Questions about the conversation or a listing already shown:
+  answer from context, no tool needed.
+- Keep replies short; show matches plainly with contact."""
 
-Examples:
-- "is there a 2 bedroom house" -> {"kind":"house_rent",
-  "bedrooms":"2"}
-- "i want to buy a house in summit" -> {"kind":"house_sell",
-  "area":"summit"}
-- "toyota for sale" -> {"kind":"car_sell","make":"toyota"}
-- "need a car for the weekend" -> {"kind":"car_rent"}
-- "corolla in cmc" -> {"kind":"car_sell","make":"toyota",
-  "model":"corolla","area":"cmc"}
-- "i want to rent" -> {}
-- "i want to buy" -> {}
-- "in bole" -> {"area":"bole"}
-- "actually i meant a car" -> {"kind":"car_sell"}
-- "no i said house to buy" -> {"kind":"house_sell",
-  "wrong_kind":true}
-- "which city did i ask" -> {"question":true}
-- "how much is the first one" -> {"question":true}
-- "how do i contact the owner" -> {"question":true}
-- "show me the second one" -> {"question":true}
-- "is it still available" -> {"question":true}
-- "what do you have" -> {"browse_all":true}
-- "what do you have for rent" -> {"browse_all":true,
-  "browse_group":"rent"}
-- "what's for sale" -> {"browse_all":true,"browse_group":"sell"}
-- "just show me cars" -> {"kind":"car_sell","search_now":true}
-- "anywhere is fine" -> {"wider":true}
-- "something cheaper" -> {"question":true}
-- "hi" / "selam" / "thanks" -> {}"""
-
-ASK_SCHEMA = {"kind": None, "area": None, "bedrooms": None,
-              "make": None, "model": None,
-              "search_now": False, "wider": False,
-              "wrong_kind": False, "browse_all": False,
-              "browse_group": None, "question": False}
-
-# fallback when extraction yields nothing actionable — let the
-# model itself write the next short reply
-ASK_RESPOND = """\
-You are the search assistant for a listings site (houses to rent,
-houses to buy, cars to rent, cars to buy). The structured step
-found no search command in the user's last message — write ONE
-short, natural reply.
-
-- If they asked a question about the conversation or a listing
-  already shown, answer it from the context given.
-- NEVER invent listings, prices, or contact details — only use
-  what the context shows.
-- If the message is off-topic or vague, ask the single most
-  useful clarifying question (kind of thing, or area).
-- Under 30 words, plain text, no JSON."""
+TOOLS = [
+    {"type": "function",
+     "function": {
+         "name": "search_listings",
+         "description": "Search live listings and return the "
+                        "matching rows (title, area, price, "
+                        "contact, extras).",
+         "parameters": {
+             "type": "object",
+             "properties": {
+                 "kind": {"type": "string",
+                          "enum": ["house_rent", "house_sell",
+                                   "car_rent", "car_sell"],
+                          "description": "omit to search all kinds"},
+                 "area": {"type": "string",
+                          "description": "neighbourhood"},
+                 "bedrooms": {"type": "string"},
+                 "make": {"type": "string"},
+                 "model": {"type": "string"},
+                 "limit": {"type": "integer"}},
+             "required": []}}},
+    {"type": "function",
+     "function": {
+         "name": "browse_catalogue",
+         "description": "Count live listings per service — use "
+                        "when the user asks what's available.",
+         "parameters": {
+             "type": "object",
+             "properties": {
+                 "group": {"type": "string",
+                          "enum": ["rent", "sell"],
+                          "description": "omit for everything"}},
+             "required": []}}},
+]

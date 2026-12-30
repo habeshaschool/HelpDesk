@@ -1,5 +1,6 @@
 """API-level tests via TestClient — same temp DB as test_store.
-llm.chat is stubbed so no model is ever hit."""
+llm.chat (post) and llm.chat_full (search) are stubbed so no
+model is ever hit."""
 import json
 
 import store
@@ -8,7 +9,9 @@ from fastapi.testclient import TestClient
 
 from api.app import app
 
-llm.chat = lambda *a, **k: json.dumps({"search_now": True})
+llm.chat = lambda *a, **k: "{}"
+llm.chat_full = lambda *a, **k: {
+    "role": "assistant", "content": "stubbed reply"}
 
 client = TestClient(app)
 

@@ -1,13 +1,14 @@
-"""Search-agent tests — llm.chat stubbed; store.search checked
-against real rows including expired/inactive."""
+"""Search-agent tests — tool-calling agent. llm.chat_full is
+stubbed with scripted messages (content or tool_calls); the code
+side (tool dispatch, arg validation, real store queries) is
+checked against real rows including expired/inactive."""
 import json
-import time
 
 import pytest
 
 import store
 from agent import llm
-from agent.search import SearchSession, _card
+from agent.search import SearchSession, _MAX_ROUNDS
 
 
 @pytest.fixture(autouse=True)
@@ -19,9 +20,22 @@ def _clean():
             c.execute(f"DELETE FROM {t}")
 
 
-def _llm(*payloads):
-    out = iter(payloads)
-    llm.chat = lambda *a, **k: next(out, "{}")
+# ---------- llm stubs ----------
+
+def _say(text):
+    return {"role": "assistant", "content": text}
+
+
+def _call(tool, args, tc_id="call_1"):
+    return {"role": "assistant", "content": "",
+            "tool_calls": [{"id": tc_id, "type": "function",
+                            "function": {"name": tool,
+                                         "arguments": json.dumps(args)}}]}
+
+
+def _llm(*msgs):
+    out = iter(msgs)
+    llm.chat_full = lambda *a, **k: next(out, _say("done"))
 
 
 def _seed():
@@ -64,11 +78,9 @@ def test_search_excludes_expired_and_inactive():
 
 def test_search_bedrooms_only_when_column_exists():
     _seed()
-    # house_rent has bedrooms → filters; car tables don't → skipped
     assert [r["title"] for r in store.search(
         "house_rent", bedrooms="2")] == ["2BR Bole"]
     assert store.search("car_sell", bedrooms="2") == [] or True
-    # no crash is the point — bedrooms isn't a car_sell column
 
 
 def test_search_car_make_model():
@@ -84,8 +96,8 @@ def test_search_limit_and_order():
             "title": f"h{i}", "area": "Bole", "user_id": 1,
             "created": i, "expires": 0})
     rows = store.search("house_rent")
-    assert len(rows) == 10                       # default limit
-    assert rows[0]["title"] == "h11"             # newest first
+    assert len(rows) == 10
+    assert rows[0]["title"] == "h11"
 
 
 def test_search_unknown_kind():
@@ -93,226 +105,164 @@ def test_search_unknown_kind():
         store.search("islands")
 
 
-# ---------- _card ----------
+# ---------- _run_tool ----------
 
-def test_card_includes_contact_and_skips_empty():
-    c = _card({"title": "T", "area": "Bole", "price": "25k",
-               "contact": "0911", "bedrooms": "", "make": None})
-    assert "contact: 0911" in c and "area: Bole" in c
-    assert "bedrooms" not in c and "make" not in c
-
-
-def test_card_falls_back_to_description():
-    c = _card({"title": "", "description": "d" * 100,
-               "contact": "x"})
-    assert c.strip().startswith("· " + "d" * 60)
-
-
-# ---------- SearchSession ----------
-
-def test_kind_question_when_actionable_but_no_kind():
-    _llm(json.dumps({"area": "Bole"}))   # extracted a filter, no kind
-    ss = SearchSession()
-    r = ss.step("in bole")
-    assert "looking for" in r
-
-
-def test_kind_no_area_asks_area():
-    _llm(json.dumps({"kind": "house_rent"}))
-    ss = SearchSession()
-    r = ss.step("I want a house")
-    assert "area" in r.lower() or "neighbourhood" in r
-
-
-def test_full_narrow_to_results():
+def test_tool_search_runs_real_query():
     _seed()
-    _llm(json.dumps({"kind": "house_rent", "bedrooms": "2"}),
-         json.dumps({"area": "Bole"}))
     ss = SearchSession()
-    ss.step("2 bedroom house?")
-    r = ss.step("bole")
-    assert "Found" in r and "2BR Bole" in r and "0911" in r
-    assert "1BR CMC" not in r                   # filtered out
+    out = json.loads(ss._run_tool("search_listings",
+                                  {"kind": "house_rent",
+                                   "area": "bole"}))
+    assert out[0]["title"] == "2BR Bole" and out[0]["contact"]
+    assert len(ss.last_results) == 1
+    assert ss.filters["kind"] == "house_rent"
+    assert ss.filters["area"] == "bole"
 
 
-def test_search_now_skips_area_question():
+def test_tool_search_no_kind_searches_all():
     _seed()
-    _llm(json.dumps({"kind": "car_sell", "search_now": True}))
     ss = SearchSession()
-    r = ss.step("just show me cars for sale")
-    assert "Found" in r and "Corolla" in r
+    out = json.loads(ss._run_tool("search_listings", {}))
+    titles = {r["title"] for r in out}
+    assert titles == {"2BR Bole", "1BR CMC", "Corolla"}
+                                             # expired excluded
 
 
-def test_wider_clears_area_keeps_bedrooms():
+def test_tool_search_bad_kind_searches_all():
     _seed()
-    _llm(json.dumps({"kind": "house_rent", "area": "CMC",
-                     "bedrooms": "1"}),
-         json.dumps({"wider": True}))
     ss = SearchSession()
-    ss.step("1 bedroom in CMC")
-    r = ss.step("anywhere is fine")
-    # bedrooms=1 survives widening; only area dropped
-    assert ss.filters["area"] is None
-    assert ss.filters["bedrooms"] == "1"
+    out = json.loads(ss._run_tool("search_listings",
+                                  {"kind": "yacht_rent"}))
+    assert len(out) == 3                       # all live rows
 
 
-def test_no_results_offers_widen():
-    _llm(json.dumps({"kind": "car_rent", "area": "Bole",
-                     "search_now": True}))
+def test_tool_search_nothing_matched():
+    _seed()
     ss = SearchSession()
-    r = ss.step("car to rent in bole")
-    assert "Nothing matches" in r and "widen" in r
+    out = json.loads(ss._run_tool("search_listings",
+                                  {"area": "virginia"}))
+    assert "note" in out
 
 
-def test_garbage_llm_reply_falls_back_to_respond():
-    # extraction call returns prose, respond call writes a reply
-    _llm("I have no idea", "What sort of thing are you after?")
+def test_tool_browse_counts_per_kind():
+    _seed()
     ss = SearchSession()
-    r = ss.step("???")
-    assert r == "What sort of thing are you after?"
-    assert ss.filters["kind"] is None
+    out = json.loads(ss._run_tool("browse_catalogue", {}))
+    assert out == {"house-rental": 2, "car-sale": 1}
 
 
-def test_respond_fallback_on_json_or_empty():
-    _llm("{}", "{}")                     # both calls return JSON junk
+def test_tool_browse_group_filters():
+    _seed()
+    ss = SearchSession()
+    r = json.loads(ss._run_tool("browse_catalogue",
+                                {"group": "rent"}))
+    assert r == {"house-rental": 2}
+    s = json.loads(ss._run_tool("browse_catalogue",
+                                {"group": "sell"}))
+    assert s == {"car-sale": 1}
+
+
+def test_tool_browse_empty_db():
+    ss = SearchSession()
+    out = json.loads(ss._run_tool("browse_catalogue", {}))
+    assert "note" in out
+
+
+def test_tool_unknown_name():
+    ss = SearchSession()
+    out = json.loads(ss._run_tool("drop_table", {}))
+    assert "error" in out
+
+
+# ---------- step loop ----------
+
+def test_plain_reply_no_tool_call():
+    _llm(_say("House to rent or a car?"))
+    ss = SearchSession()
+    assert ss.step("i want to rent") == "House to rent or a car?"
+
+
+def test_tool_call_then_answer():
+    _seed()
+    _llm(_call("search_listings", {"kind": "house_rent",
+                                   "area": "bole"}),
+         _say("Found 2BR Bole at 25k — call 0911."))
+    ss = SearchSession()
+    r = ss.step("2 bedroom in bole")
+    assert "0911" in r
+    # history: user, assistant(call), tool(result), assistant(answer)
+    roles = [m["role"] for m in ss.history]
+    assert roles == ["system", "user", "assistant", "tool",
+                     "assistant"]
+    res = json.loads(ss.history[3]["content"])
+    assert res[0]["title"] == "2BR Bole"
+
+
+def test_multi_tool_calls_in_one_message():
+    _seed()
+    msg = {"role": "assistant", "content": "",
+           "tool_calls": [
+               {"id": "c1", "type": "function",
+                "function": {"name": "search_listings",
+                             "arguments": json.dumps(
+                                 {"kind": "house_rent"})}},
+               {"id": "c2", "type": "function",
+                "function": {"name": "browse_catalogue",
+                             "arguments": "{}"}}]}
+    _llm(msg, _say("Houses and cars listed."))
+    ss = SearchSession()
+    ss.step("compare everything")
+    tools = [m for m in ss.history if m["role"] == "tool"]
+    assert len(tools) == 2
+    assert tools[0]["tool_call_id"] == "c1"
+
+
+def test_bad_tool_args_json_does_not_crash():
+    _seed()
+    msg = {"role": "assistant", "content": "",
+           "tool_calls": [{"id": "c", "type": "function",
+                           "function": {"name": "search_listings",
+                                        "arguments": "{oops"}}]}
+    _llm(msg, _say("ok"))
+    ss = SearchSession()
+    assert ss.step("x") == "ok"                # treated as {}
+
+
+def test_tool_loop_cap_forces_answer():
+    _seed()
+    # model keeps calling tools through the cap; the final
+    # no-tools call falls back to the stub's default message
+    _llm(*[_call("search_listings", {})] * _MAX_ROUNDS)
+    ss = SearchSession()
+    r = ss.step("loop")
+    assert r == "done"          # final no-tools call answered
+
+
+def test_empty_llm_reply_fallback():
+    _llm({"role": "assistant", "content": ""})
     ss = SearchSession()
     assert ss.step("hmm") == "Could you say that another way?"
 
 
-def test_unknown_llm_keys_dropped():
-    _llm(json.dumps({"kind": "house_rent", "evil": "x",
-                     "sql": "DROP TABLE"}))
-    ss = SearchSession()
-    ss.step("house")
-    assert "evil" not in ss.filters and "sql" not in ss.filters
-
-
-def test_kind_switch_mid_conversation():
-    _llm(json.dumps({"kind": "house_rent", "area": "Bole"}),
-         json.dumps({"kind": "car_sell"}))
-    ss = SearchSession()
-    ss.step("house in bole")
-    r = ss.step("actually a car to buy")
-    assert ss.filters["kind"] == "car_sell"
-
-
-def test_browse_all_summarises_and_asks():
+def test_results_stored_for_followup():
     _seed()
-    _llm(json.dumps({"browse_all": True}))
-    ss = SearchSession()
-    r = ss.step("what do you have")
-    # discusses what's available, asks which — not a card dump
-    assert "house-rental" in r and "car-sale" in r
-    assert "2" in r and "1" in r       # counts per kind
-    assert "interested" in r or "which" in r.lower()
-    assert len(ss.last_results) == 3   # 2 live houses + 1 car
-                                       # (expired row excluded)
-
-
-def test_browse_group_rent_only():
-    _seed()                                   # 2 houses + 1 car sale
-    _llm(json.dumps({"browse_all": True,
-                     "browse_group": "rent"}))
-    ss = SearchSession()
-    r = ss.step("what do you have for rent")
-    assert "house-rental" in r
-    assert "car-sale" not in r                # sales filtered out
-
-
-def test_browse_group_invalid_falls_back_to_all():
-    _seed()
-    _llm(json.dumps({"browse_all": True, "browse_group": "x"}))
-    ss = SearchSession()
-    r = ss.step("show everything")
-    assert "house-rental" in r and "car-sale" in r
-
-
-def test_browse_all_empty_db():
-    _llm(json.dumps({"browse_all": True}))
-    ss = SearchSession()
-    r = ss.step("what's available")
-    assert "No listings yet" in r
-
-
-def test_wrong_kind_resets_and_apologizes():
-    _llm(json.dumps({"kind": "house_rent"}),
-         json.dumps({"wrong_kind": True}))
-    ss = SearchSession()
-    ss.step("I want to rent")                  # llama guessed
-    r = ss.step("I didn't say house!")
-    assert ss.filters["kind"] is None          # back to kind question
-    assert "shouldn't have guessed" in r
-
-
-def test_wrong_kind_with_correction_keeps_new_kind():
-    """'I didn't say house, I meant a car' — wrong_kind AND a
-    replacement kind in the same message: the correction wins,
-    no apology, no reset."""
-    _seed()
-    _llm(json.dumps({"kind": "house_rent"}),
-         json.dumps({"wrong_kind": True, "kind": "car_sell",
-                     "search_now": True}))
-    ss = SearchSession()
-    ss.step("I want to rent")
-    r = ss.step("no I meant a car to buy")
-    assert ss.filters["kind"] == "car_sell"
-    assert "shouldn't have guessed" not in r
-    assert "Corolla" in r                      # went straight to search
-
-
-def test_card_never_starts_empty():
-    c = _card({"title": "", "description": "", "area": "Bole"})
-    assert c.startswith("  · listing")
-
-
-def test_search_now_without_kind_asks_kind():
-    _llm(json.dumps({"search_now": True}))
-    ss = SearchSession()
-    r = ss.step("just show me")
-    assert "looking for" in r
-
-
-def test_vague_rent_does_not_trust_llama_guess():
-    """'rent' alone is ambiguous — llama may still guess
-    house_rent; the code-side guard must drop it."""
-    _llm(json.dumps({"kind": "house_rent"}))   # model guessed
-    ss = SearchSession()
-    r = ss.step("rent")
-    assert ss.filters["kind"] is None
-    assert "looking for" in r
-
-
-def test_specific_word_allows_kind():
-    _llm(json.dumps({"kind": "house_rent", "area": "Bole"}))
-    ss = SearchSession()
-    r = ss.step("house to rent in bole")       # real kind word
-    assert ss.filters["kind"] == "house_rent"
-
-
-def test_make_counts_as_kind_basis():
-    """'toyota for sale' has no kind word, but a make is real
-    evidence — the guess guard must not drop it."""
-    _llm(json.dumps({"kind": "car_sell", "make": "toyota"}))
-    ss = SearchSession()
-    ss.step("toyota for sale")
-    assert ss.filters["kind"] == "car_sell"
-
-
-def test_city_name_means_everywhere():
-    _seed()
-    _llm(json.dumps({"kind": "house_rent", "area": "Addis Ababa",
-                     "search_now": True}))
-    ss = SearchSession()
-    r = ss.step("houses in addis ababa")
-    assert ss.filters["area"] is None
-    assert "Found 2" in r                      # all of them
-
-
-def test_followup_sees_last_results():
-    _seed()
-    _llm(json.dumps({"kind": "house_rent", "area": "Bole",
-                     "search_now": True}))
+    _llm(_call("search_listings", {"kind": "house_rent",
+                                   "area": "bole"}),
+         _say("here it is"))
     ss = SearchSession()
     ss.step("houses in bole")
     assert len(ss.last_results) == 1
     assert ss.last_results[0]["title"] == "2BR Bole"
+
+
+def test_system_prompt_sent_first():
+    captured = {}
+
+    def grab(messages, **k):
+        captured["m"] = messages
+        return _say("hi")
+
+    llm.chat_full = grab
+    SearchSession().step("hello")
+    assert captured["m"][0]["role"] == "system"
+    assert "RentLink" in captured["m"][0]["content"]
