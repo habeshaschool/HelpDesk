@@ -17,6 +17,35 @@ _MAX_ROUNDS = 3      # tool-call rounds per user message
 _MAX_ROWS = 20
 
 
+def _embedded_calls(content: str) -> list[tuple[str, dict]]:
+    """Model wrote tool calls as JSON text → [(name, args)].
+    Accepts name/parameters, name/arguments, tool/tool_input
+    shapes; only known tool names are promoted."""
+    if not content:
+        return []
+    known = {t["function"]["name"] for t in TOOLS}
+    calls, dec, i = [], json.JSONDecoder(), 0
+    while True:
+        j = content.find("{", i)
+        if j < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(content[j:])
+        except json.JSONDecodeError:
+            i = j + 1
+            continue
+        i = j + end
+        if isinstance(obj, dict):
+            name = obj.get("name") or obj.get("tool")
+            args = next((obj[k] for k in
+                         ("parameters", "arguments", "args",
+                          "tool_input")
+                         if isinstance(obj.get(k), dict)), None)
+            if name in known and isinstance(args, dict):
+                calls.append((name, args))
+    return calls
+
+
 def _rows(rows: list[dict]) -> list[dict]:
     """Compact view of a row for the model — no internals."""
     keep = ("title", "description", "area", "price", "contact",
@@ -92,6 +121,28 @@ class SearchSession:
         for _ in range(_MAX_ROUNDS):
             msg = llm.chat_full(self.history, tools=TOOLS)
             if not msg.get("tool_calls"):
+                # 8B sometimes emits the call as JSON text —
+                # promote it so the loop keeps turning
+                emb = _embedded_calls(msg.get("content") or "")
+                if emb:
+                    msg = {"role": "assistant", "content": "",
+                           "tool_calls": [
+                               {"id": f"emb{i}",
+                                "type": "function",
+                                "function": {
+                                    "name": n,
+                                    "arguments": json.dumps(a)}}
+                               for i, (n, a) in enumerate(emb)]}
+                    self.history.append(msg)
+                    for tc in msg["tool_calls"]:
+                        fn = tc["function"]
+                        self.history.append({
+                            "role": "tool",
+                            "tool_call_id": tc["id"],
+                            "content": self._run_tool(
+                                fn["name"],
+                                json.loads(fn["arguments"]))})
+                    continue
                 reply = (msg.get("content") or "").strip()
                 if not reply:
                     reply = "Could you say that another way?"

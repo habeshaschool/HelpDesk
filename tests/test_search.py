@@ -8,7 +8,7 @@ import pytest
 
 import store
 from agent import llm
-from agent.search import SearchSession, _MAX_ROUNDS
+from agent.search import SearchSession, _MAX_ROUNDS, _embedded_calls
 
 
 @pytest.fixture(autouse=True)
@@ -254,6 +254,34 @@ def test_empty_llm_reply_fallback():
     _llm({"role": "assistant", "content": ""})
     ss = SearchSession()
     assert ss.step("hmm") == "Could you say that another way?"
+
+
+def test_text_emitted_tool_call_promoted():
+    """8B failure mode: writes the call as JSON text instead of a
+    tool_call — must be promoted and executed."""
+    _seed()
+    _llm(_say('{"name": "search_listings", "arguments": '
+              '{"kind": "car_sell"}}'),
+         _say("Here is the Corolla."))
+    ss = SearchSession()
+    r = ss.step("cars for sale")
+    assert r == "Here is the Corolla."
+    assert ss.last_results[0]["title"] == "Corolla"
+    assert any(m["role"] == "tool" for m in ss.history)
+
+
+def test_embedded_call_parses_known_shapes():
+    c = _embedded_calls(
+        '{"name":"search_listings","parameters":{"area":"b"}}'
+        ' some text {"tool":"browse_catalogue","tool_input":{}}')
+    assert c == [("search_listings", {"area": "b"}),
+                 ("browse_catalogue", {})]
+
+
+def test_embedded_call_ignores_unknown_and_garbage():
+    assert _embedded_calls('{"name": "evil", "arguments": {}}') == []
+    assert _embedded_calls('not json at all') == []
+    assert _embedded_calls("") == []
 
 
 def test_results_stored_for_followup():
