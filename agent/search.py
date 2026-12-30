@@ -3,8 +3,10 @@ agent: llama reads the conversation and CALLS tools (search,
 browse); code validates the args, runs the query, hands results
 back; llama writes the answer. Code's job: safe args, real data.
 """
+import difflib
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -44,6 +46,27 @@ def _embedded_calls(content: str) -> list[tuple[str, dict]]:
             if name in known and isinstance(args, dict):
                 calls.append((name, args))
     return calls
+
+
+def _price_num(s: str) -> float | None:
+    """'25k' → 25000, '1,850,000 ETB' → 1850000, '45k/mo' → 45000.
+    None when there's no number to compare."""
+    m = re.search(r"[\d,]+(?:\.\d+)?", s or "")
+    if not m:
+        return None
+    n = float(m.group().replace(",", ""))
+    if re.search(r"\d\s*mil", s, re.I):
+        n *= 1_000_000
+    elif re.search(r"\d\s*k\b", s, re.I):
+        n *= 1_000
+    return n
+
+
+def _num(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _rows(rows: list[dict]) -> list[dict]:
@@ -87,44 +110,62 @@ class SearchSession:
                 lim = min(int(args.get("limit") or 10), _MAX_ROWS)
             except (TypeError, ValueError):
                 lim = 10        # model passed junk like "omit"
-            rows = []
-            for k in kinds:
-                rows += store.search(
-                    k,
-                    area=str(args.get("area") or ""),
-                    bedrooms=str(args.get("bedrooms") or ""),
-                    make=str(args.get("make") or ""),
-                    model=str(args.get("model") or ""),
-                    limit=lim)
-            rows.sort(key=lambda r: r.get("created") or 0,
-                      reverse=True)
-            rows = rows[:lim]
-            self.last_results = rows
-            self.filters = {f: args.get(f) for f in
-                            ("kind", "area", "bedrooms", "make",
-                             "model") if args.get(f)}
-            if not rows and args.get("area"):
-                # area was the only blocker? Re-run WITHOUT it and
-                # hand back real rows — a count alone invites the
-                # model to invent listings it never saw
+            lo, hi = _num(args.get("min_price")), \
+                     _num(args.get("max_price"))
+
+            def query(area: str, cap: int) -> list[dict]:
                 rows = []
                 for k in kinds:
                     rows += store.search(
-                        k,
+                        k, area=area,
                         bedrooms=str(args.get("bedrooms") or ""),
                         make=str(args.get("make") or ""),
                         model=str(args.get("model") or ""),
-                        limit=lim)
+                        limit=cap)
                 rows.sort(key=lambda r: r.get("created") or 0,
                           reverse=True)
-                rows = rows[:lim]
-                if rows:
-                    self.last_results = rows
-                    return json.dumps(
-                        {"note": "nothing in "
-                                 f"'{args['area']}' — these are "
-                                 "from other areas",
-                         "results": _rows(rows)})
+                return rows
+
+            def price_ok(r: dict) -> bool:
+                if lo is None and hi is None:
+                    return True
+                n = _price_num(r.get("price") or "")
+                if n is None:
+                    return False   # can't compare what isn't a number
+                return (lo is None or n >= lo) and \
+                       (hi is None or n <= hi)
+
+            # fetch wide when price filters apply — the cap must
+            # cut AFTER the price filter, not before
+            wide = 10000 if (lo is not None or hi is not None) \
+                else lim
+            rows = [r for r in
+                    query(str(args.get("area") or ""), wide)
+                    if price_ok(r)][:lim]
+            self.last_results = rows
+            self.filters = {f: args.get(f) for f in
+                            ("kind", "area", "bedrooms", "make",
+                             "model", "min_price", "max_price")
+                            if args.get(f)}
+            if not rows and args.get("area"):
+                # misspelt variant of a real area? fuzzy-match the
+                # request against the distinct areas we store
+                norm = {r["area"].lower().replace(" ", ""):
+                        r["area"] for k in kinds
+                        for r in store.search(k, limit=10000)
+                        if r.get("area")}
+                close = difflib.get_close_matches(
+                    str(args["area"]).lower().replace(" ", ""),
+                    norm, n=1, cutoff=0.7)
+                if close:
+                    rows = [r for r in query(norm[close[0]], wide)
+                            if price_ok(r)][:lim]
+                    if rows:
+                        self.last_results = rows
+                        return json.dumps(
+                            {"note": f"'{args['area']}' matched "
+                                     f"area '{norm[close[0]]}'",
+                             "results": _rows(rows)})
             if not rows:
                 areas = sorted({r.get("area") for k in kinds
                                 for r in store.search(

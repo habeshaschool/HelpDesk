@@ -8,7 +8,8 @@ import pytest
 
 import store
 from agent import llm
-from agent.search import SearchSession, _MAX_ROUNDS, _embedded_calls
+from agent.search import (SearchSession, _MAX_ROUNDS,
+                          _embedded_calls, _price_num)
 
 
 @pytest.fixture(autouse=True)
@@ -90,6 +91,30 @@ def test_search_car_make_model():
     assert store.search("car_sell", make="honda") == []
 
 
+def test_search_area_space_variants():
+    """Spaces mean nothing in names — 'bole medhanealem' must
+    match a row stored as 'bolemedhanealem' and vice versa."""
+    store.insert_listing("house_rent", {
+        "title": "villa", "area": "Bole Medhanealem",
+        "user_id": 1, "created": 1, "expires": 0})
+    for v in ("bolemedhanealem", "Bole  medhanealem"):
+        assert [r["title"] for r in
+                store.search("house_rent", area=v)] == ["villa"]
+
+
+def test_tool_fuzzy_area_spelling():
+    """'bahirdar' stored, 'bahir dar' asked — fuzzy match maps
+    the misspelling onto the real area."""
+    store.insert_listing("house_rent", {
+        "title": "villa", "area": "bahridar", "user_id": 1,
+        "created": 1, "expires": 0})
+    ss = SearchSession()
+    out = json.loads(ss._run_tool(
+        "search_listings", {"area": "bahir dar"}))
+    assert out["results"][0]["title"] == "villa"
+    assert "bahridar" in out["note"]
+
+
 def test_search_limit_and_order():
     for i in range(12):
         store.insert_listing("house_rent", {
@@ -136,18 +161,17 @@ def test_tool_search_bad_kind_searches_all():
     assert len(out) == 3                       # all live rows
 
 
-def test_tool_area_miss_returns_real_rows_elsewhere():
-    """City name / misspelt area: the tool re-runs without the
-    area and hands back REAL rows — a count alone lets the
-    model invent listings it never saw."""
+def test_tool_true_miss_lists_areas_not_rows():
+    """A place we don't cover ('addisababa' isn't a stored area):
+    no fuzzy match → the model gets real areas, then re-searches
+    without the filter itself."""
     _seed()
     ss = SearchSession()
     out = json.loads(ss._run_tool(
         "search_listings", {"kind": "house_rent",
                             "area": "addisababa", "bedrooms": "2"}))
-    assert "addisababa" in out["note"]
-    assert [r["title"] for r in out["results"]] == ["2BR Bole"]
-    assert ss.last_results[0]["title"] == "2BR Bole"
+    assert "results" not in out
+    assert "Bole" in out["available_areas"]
 
 
 def test_tool_miss_everywhere_lists_areas():
@@ -182,6 +206,40 @@ def test_tool_browse_empty_db():
     ss = SearchSession()
     out = json.loads(ss._run_tool("browse_catalogue", {}))
     assert "note" in out
+
+
+def test_price_num_parses_common_shapes():
+    assert _price_num("25k") == 25000
+    assert _price_num("1,850,000 ETB") == 1850000
+    assert _price_num("45k/month") == 45000
+    assert _price_num("2 million") == 2000000
+    assert _price_num("1000 birr") == 1000
+    assert _price_num("") is None and _price_num("free") is None
+
+
+def test_tool_price_range_filters():
+    _seed()
+    ss = SearchSession()
+    out = json.loads(ss._run_tool(
+        "search_listings", {"kind": "house_rent",
+                            "min_price": 20000}))
+    assert [r["title"] for r in out] == ["2BR Bole"]
+    out = json.loads(ss._run_tool(
+        "search_listings", {"kind": "house_rent",
+                            "max_price": 20000}))
+    assert [r["title"] for r in out] == ["1BR CMC"]
+
+
+def test_tool_price_range_drops_unpriced():
+    _seed()
+    store.insert_listing("house_rent", {
+        "title": "no price", "area": "Bole", "user_id": 1,
+        "created": 9, "expires": 0})
+    ss = SearchSession()
+    out = json.loads(ss._run_tool(
+        "search_listings", {"kind": "house_rent",
+                            "min_price": 1}))
+    assert "no price" not in {r["title"] for r in out}
 
 
 def test_tool_junk_limit_does_not_crash():

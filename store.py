@@ -195,11 +195,14 @@ def search(kind: str, area: str = "", bedrooms: str = "",
     q = (f"SELECT * FROM {KIND_TABLES[kind]} WHERE active=1 "
          "AND (expires=0 OR expires>?)")
     args: list = [time.time()]
+    # spaces mean nothing in place names — "bahir dar" must match
+    # a row stored as "bahridar" (and vice versa)
     for col, val in (("area", area), ("bedrooms", bedrooms),
                      ("make", make), ("model", model)):
         if val and col in _KIND_CORE + _KIND_EXTRA[kind]:
-            q += f" AND {col} LIKE ?"
-            args.append(f"%{val}%")
+            q += (f" AND REPLACE(LOWER({col}),' ','') "
+                  "LIKE ?")
+            args.append(f"%{val.lower().replace(' ', '')}%")
     args.append(limit)
     with _conn() as c:
         return [dict(r) for r in c.execute(

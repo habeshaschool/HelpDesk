@@ -80,7 +80,8 @@ AGENT_SYSTEM = """You are RentLink's listings assistant. Services:
 
 You have tools — call them, don't describe them:
 - search_listings: real rows. kind optional (omit = all kinds);
-  area/bedrooms/make/model narrow it.
+  area/bedrooms/make/model narrow it; min_price/max_price are
+  plain numbers ("under 30k" -> max_price 30000).
 - browse_catalogue: counts per service ("rent" or "sell" group,
   or everything).
 
@@ -89,9 +90,12 @@ Rules:
   which area) instead of calling a tool. "I want to rent" alone
   is ambiguous — ask house or car.
 - "for rent" = *_rent kinds; "for sale"/"to buy" = *_sell kinds.
-- If a search returns rows with a note like "nothing in 'X'",
-  say so briefly and show those results — the tool already
-  re-ran without the bad area.
+- If a search returns rows with a note like "'X' matched area
+  'Y'", briefly say so and show them.
+- If a search returns available_areas instead of rows: when the
+  user clearly meant the whole city (e.g. "addis ababa"),
+  re-search WITHOUT the area and show the results; for a real
+  faraway place, say where listings exist instead.
 - When listing results, copy each row's fields VERBATIM — title,
   price, contact exactly as returned. Never add details the tool
   did not return (no bathrooms, sqm, phone formats, amenities).
@@ -120,6 +124,12 @@ TOOLS = [
                  "bedrooms": {"type": "string"},
                  "make": {"type": "string"},
                  "model": {"type": "string"},
+                 "min_price": {"type": "number",
+                          "description": "lowest price, plain "
+                                         "number (25k -> 25000)"},
+                 "max_price": {"type": "number",
+                          "description": "highest price, plain "
+                                         "number"},
                  "limit": {"type": "integer"}},
              "required": []}}},
     {"type": "function",
