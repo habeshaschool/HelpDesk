@@ -1,3 +1,34 @@
 <!doctype html>
-<html><head><meta charset="utf8"><title>RentLink</title></head>
-<body><h1>RentLink</h1><p>Skeleton up — step 1.</p></body></html>
+<html><head><meta charset="utf8"><title>RentLink</title>
+<style>
+body{font-family:sans-serif;max-width:640px;margin:2em auto}
+#log{border:1px solid #ccc;padding:1em;min-height:16em;
+     white-space:pre-wrap}
+.me{color:#06c}.agent{color:#060}
+#in{width:80%;padding:.5em}
+a{margin-right:1em}
+</style></head>
+<body>
+<h2>RentLink — find a listing</h2>
+<p><a href="/post">Post yours</a><a href="/login">Log in</a>
+   <a href="/signup">Sign up</a></p>
+<div id="log"></div>
+<p><input id="in" placeholder="e.g. is there a 2 bedroom house?"
+  onkeydown="if(event.key==='Enter')send()">
+<button onclick="send()">Send</button></p>
+<script>
+add("agent","Hi — what are you looking for?");
+function add(cls,txt){
+  const d=document.createElement("div");d.className=cls;
+  d.textContent=(cls==="me"?"You: ":"Agent: ")+txt;
+  log.appendChild(d);log.scrollTop=log.scrollHeight;}
+async function send(){
+  const t=inEl.value.trim();if(!t)return;inEl.value="";
+  add("me",t);
+  const r=await fetch("/api/ask",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({text:t})});
+  const j=await r.json();
+  add("agent",r.ok?j.reply:("Error: "+(j.detail||r.status)));}
+const inEl=document.getElementById("in");
+</script></body></html>

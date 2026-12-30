@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 import store
 from agent.post import PostSession
+from agent.search import SearchSession
 
 
 @asynccontextmanager
@@ -103,6 +104,23 @@ def post_chat(body: ChatIn, req: Request) -> dict:
     if not body.text.strip():
         raise HTTPException(400, "empty message")
     return {"reply": ps.step(body.text.strip()), "stage": ps.stage}
+
+
+_ASKERS: dict[str, SearchSession] = {}   # anonymous search sessions
+
+
+@app.post("/api/ask")
+def ask_chat(body: ChatIn, req: Request, resp: Response) -> dict:
+    """Open search — no login. Session lives in an 'ask' cookie."""
+    if not body.text.strip():
+        raise HTTPException(400, "empty message")
+    sid = req.cookies.get("ask")
+    if not sid:
+        import secrets
+        sid = secrets.token_hex(8)
+        resp.set_cookie("ask", sid, httponly=True, samesite="lax")
+    ss = _ASKERS.setdefault(sid, SearchSession())
+    return {"reply": ss.step(body.text.strip())}
 
 
 def _page(name: str) -> FileResponse:

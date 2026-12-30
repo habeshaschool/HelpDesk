@@ -1,8 +1,14 @@
-"""API-level tests via TestClient — same temp DB as test_store."""
+"""API-level tests via TestClient — same temp DB as test_store.
+llm.chat is stubbed so no model is ever hit."""
+import json
+
 import store
+from agent import llm
 from fastapi.testclient import TestClient
 
 from api.app import app
+
+llm.chat = lambda *a, **k: json.dumps({"search_now": True})
 
 client = TestClient(app)
 
@@ -67,7 +73,20 @@ def test_post_endpoint_bad_kind_and_empty():
         "text": "   "}).status_code == 400
 
 
-def test_expired_rows_not_leaked_via_api():
+def test_ask_endpoint_is_open_and_sets_cookie():
+    client.cookies.clear()                      # no login needed
+    r = client.post("/api/ask", json={"text": "hi"})
+    assert r.status_code == 200
+    assert "reply" in r.json()
+    assert r.cookies.get("ask")
+
+
+def test_ask_endpoint_empty_rejected():
+    assert client.post("/api/ask", json={
+        "text": "  "}).status_code == 400
+
+
+def test_clean_expired_removes_old_rows():
     store.insert_listing("house_rent", {
         "title": "old", "user_id": 1, "created": 0,
         "expires": 1})          # expired in 1970

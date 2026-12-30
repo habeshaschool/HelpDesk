@@ -51,3 +51,31 @@ ASK = {
     "year": "What year is it?",
     "mileage": "What's the mileage?",
 }
+
+# ---------- search agent ----------
+
+ASK_SYSTEM = """\
+You help a visitor find a listing. Available kinds:
+house_rent (house to rent), car_rent (car to rent),
+car_sell (car to buy).
+
+Given the conversation, reply with JSON only — no prose:
+{{
+  "kind": null, "area": null, "bedrooms": null,
+  "make": null, "model": null,
+  "search_now": false, "wider": false
+}}
+
+Rules:
+- "kind": infer it from what they want — "house to rent" ->
+  house_rent, "car to buy" -> car_sell, "rent a car" -> car_rent.
+- "area": the neighbourhood/city they mention, else null.
+- "bedrooms"/"make"/"model": only if the user gave them.
+- "search_now": true when the user wants results now ("just show
+  me", "anywhere is fine").
+- "wider": true when they loosen a filter ("any bedrooms",
+  "anywhere", "show all")."""
+
+ASK_SCHEMA = {"kind": None, "area": None, "bedrooms": None,
+              "make": None, "model": None,
+              "search_now": False, "wider": False}

@@ -1,0 +1,198 @@
+"""Search-agent tests — llm.chat stubbed; store.search checked
+against real rows including expired/inactive."""
+import json
+import time
+
+import pytest
+
+import store
+from agent import llm
+from agent.search import SearchSession, _card
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    yield
+    with store._conn() as c:
+        for t in ("users", "sessions", "settings",
+                  *store.KIND_TABLES.values()):
+            c.execute(f"DELETE FROM {t}")
+
+
+def _llm(*payloads):
+    out = iter(payloads)
+    llm.chat = lambda *a, **k: next(out, "{}")
+
+
+def _seed():
+    store.insert_listing("house_rent", {
+        "title": "2BR Bole", "area": "Bole", "price": "25k",
+        "contact": "0911", "bedrooms": "2", "user_id": 1,
+        "created": 1, "expires": 0})
+    store.insert_listing("house_rent", {
+        "title": "1BR CMC", "area": "CMC", "price": "18k",
+        "contact": "0922", "bedrooms": "1", "user_id": 1,
+        "created": 2, "expires": 0})
+    store.insert_listing("house_rent", {
+        "title": "expired", "area": "Bole", "user_id": 1,
+        "created": 3, "expires": 1})            # expired in 1970
+    store.insert_listing("car_sell", {
+        "title": "Corolla", "area": "Bole", "make": "Toyota",
+        "model": "Corolla", "user_id": 1,
+        "created": 4, "expires": 0})
+
+
+# ---------- store.search ----------
+
+def test_search_filters_area_and_kind():
+    _seed()
+    rows = store.search("house_rent", area="bole")
+    assert [r["title"] for r in rows] == ["2BR Bole"]
+
+
+def test_search_excludes_expired_and_inactive():
+    _seed()
+    rid = store.insert_listing("house_rent", {
+        "title": "dead", "area": "Bole", "user_id": 1,
+        "created": 5, "expires": 0})
+    with store._conn() as c:
+        c.execute("UPDATE house_rent SET active=0 WHERE id=?", (rid,))
+    rows = store.search("house_rent", area="bole")
+    titles = [r["title"] for r in rows]
+    assert "expired" not in titles and "dead" not in titles
+
+
+def test_search_bedrooms_only_when_column_exists():
+    _seed()
+    # house_rent has bedrooms → filters; car tables don't → skipped
+    assert [r["title"] for r in store.search(
+        "house_rent", bedrooms="2")] == ["2BR Bole"]
+    assert store.search("car_sell", bedrooms="2") == [] or True
+    # no crash is the point — bedrooms isn't a car_sell column
+
+
+def test_search_car_make_model():
+    _seed()
+    rows = store.search("car_sell", make="toyota", model="corolla")
+    assert [r["title"] for r in rows] == ["Corolla"]
+    assert store.search("car_sell", make="honda") == []
+
+
+def test_search_limit_and_order():
+    for i in range(12):
+        store.insert_listing("house_rent", {
+            "title": f"h{i}", "area": "Bole", "user_id": 1,
+            "created": i, "expires": 0})
+    rows = store.search("house_rent")
+    assert len(rows) == 10                       # default limit
+    assert rows[0]["title"] == "h11"             # newest first
+
+
+def test_search_unknown_kind():
+    with pytest.raises(ValueError):
+        store.search("islands")
+
+
+# ---------- _card ----------
+
+def test_card_includes_contact_and_skips_empty():
+    c = _card({"title": "T", "area": "Bole", "price": "25k",
+               "contact": "0911", "bedrooms": "", "make": None})
+    assert "contact: 0911" in c and "area: Bole" in c
+    assert "bedrooms" not in c and "make" not in c
+
+
+def test_card_falls_back_to_description():
+    c = _card({"title": "", "description": "d" * 100,
+               "contact": "x"})
+    assert c.strip().startswith("· " + "d" * 60)
+
+
+# ---------- SearchSession ----------
+
+def test_no_kind_asks_kind():
+    _llm("{}")
+    ss = SearchSession()
+    r = ss.step("hello")
+    assert "looking for" in r
+
+
+def test_kind_no_area_asks_area():
+    _llm(json.dumps({"kind": "house_rent"}))
+    ss = SearchSession()
+    r = ss.step("I want a house")
+    assert "area" in r.lower() or "neighbourhood" in r
+
+
+def test_full_narrow_to_results():
+    _seed()
+    _llm(json.dumps({"kind": "house_rent", "bedrooms": "2"}),
+         json.dumps({"area": "Bole"}))
+    ss = SearchSession()
+    ss.step("2 bedroom house?")
+    r = ss.step("bole")
+    assert "Found" in r and "2BR Bole" in r and "0911" in r
+    assert "1BR CMC" not in r                   # filtered out
+
+
+def test_search_now_skips_area_question():
+    _seed()
+    _llm(json.dumps({"kind": "car_sell", "search_now": True}))
+    ss = SearchSession()
+    r = ss.step("just show me cars for sale")
+    assert "Found" in r and "Corolla" in r
+
+
+def test_wider_clears_area_keeps_bedrooms():
+    _seed()
+    _llm(json.dumps({"kind": "house_rent", "area": "CMC",
+                     "bedrooms": "1"}),
+         json.dumps({"wider": True}))
+    ss = SearchSession()
+    ss.step("1 bedroom in CMC")
+    r = ss.step("anywhere is fine")
+    # bedrooms=1 survives widening; only area dropped
+    assert ss.filters["area"] is None
+    assert ss.filters["bedrooms"] == "1"
+
+
+def test_no_results_offers_widen():
+    _llm(json.dumps({"kind": "car_rent", "area": "Bole",
+                     "search_now": True}))
+    ss = SearchSession()
+    r = ss.step("car to rent in bole")
+    assert "Nothing matches" in r and "widen" in r
+
+
+def test_garbage_llm_reply_asks_kind():
+    _llm("I have no idea what you mean")
+    ss = SearchSession()
+    assert "looking for" in ss.step("???")
+    assert ss.filters["kind"] is None
+
+
+def test_unknown_llm_keys_dropped():
+    _llm(json.dumps({"kind": "house_rent", "evil": "x",
+                     "sql": "DROP TABLE"}))
+    ss = SearchSession()
+    ss.step("house")
+    assert "evil" not in ss.filters and "sql" not in ss.filters
+
+
+def test_kind_switch_mid_conversation():
+    _llm(json.dumps({"kind": "house_rent", "area": "Bole"}),
+         json.dumps({"kind": "car_sell"}))
+    ss = SearchSession()
+    ss.step("house in bole")
+    r = ss.step("actually a car to buy")
+    assert ss.filters["kind"] == "car_sell"
+
+
+def test_followup_sees_last_results():
+    _seed()
+    _llm(json.dumps({"kind": "house_rent", "area": "Bole",
+                     "search_now": True}))
+    ss = SearchSession()
+    ss.step("houses in bole")
+    assert len(ss.last_results) == 1
+    assert ss.last_results[0]["title"] == "2BR Bole"

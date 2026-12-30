@@ -162,6 +162,26 @@ def insert_listing(kind: str, fields: dict) -> int:
         return cur.lastrowid
 
 
+def search(kind: str, area: str = "", bedrooms: str = "",
+           make: str = "", model: str = "", limit: int = 10) -> list[dict]:
+    """Public search — active, unexpired rows only, newest first.
+    Filters are substring matches against our own column names."""
+    if kind not in KIND_TABLES:
+        raise ValueError(f"unknown listing kind: {kind}")
+    q = (f"SELECT * FROM {KIND_TABLES[kind]} WHERE active=1 "
+         "AND (expires=0 OR expires>?)")
+    args: list = [time.time()]
+    for col, val in (("area", area), ("bedrooms", bedrooms),
+                     ("make", make), ("model", model)):
+        if val and col in _KIND_CORE + _KIND_EXTRA[kind]:
+            q += f" AND {col} LIKE ?"
+            args.append(f"%{val}%")
+    args.append(limit)
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            q + " ORDER BY created DESC LIMIT ?", args)]
+
+
 def listings(kind: str, active_only: bool = True) -> list[dict]:
     if kind not in KIND_TABLES:
         raise ValueError(f"unknown listing kind: {kind}")
