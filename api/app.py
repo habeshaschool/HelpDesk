@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import store
+from agent.post import PostSession
 
 
 @asynccontextmanager
@@ -79,6 +80,29 @@ def me(req: Request) -> dict:
     if not u:
         raise HTTPException(401, "not signed in")
     return {"id": u["id"], "phone": u["phone"], "email": u["email"]}
+
+
+class ChatIn(BaseModel):
+    text: str = ""
+    kind: str = "house_rent"
+
+
+_POSTERS: dict[int, PostSession] = {}   # per-user posting interview
+
+
+@app.post("/api/post")
+def post_chat(body: ChatIn, req: Request) -> dict:
+    u = current_user(req)
+    if not u:
+        raise HTTPException(401, "log in to post")
+    if body.kind not in store.KIND_TABLES:
+        raise HTTPException(400, "unknown listing kind")
+    ps = _POSTERS.get(u["id"])
+    if not ps or ps.kind != body.kind or ps.stage == "done":
+        ps = _POSTERS[u["id"]] = PostSession(body.kind, u)
+    if not body.text.strip():
+        raise HTTPException(400, "empty message")
+    return {"reply": ps.step(body.text.strip()), "stage": ps.stage}
 
 
 def _page(name: str) -> FileResponse:

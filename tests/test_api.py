@@ -51,6 +51,22 @@ def test_pages_serve():
         assert client.get(p).status_code == 200
 
 
+def test_post_endpoint_requires_login():
+    client.cookies.clear()
+    assert client.post("/api/post", json={
+        "text": "hi"}).status_code == 401
+
+
+def test_post_endpoint_bad_kind_and_empty():
+    client.cookies.clear()
+    client.post("/api/signup", json={
+        "phone": "0955", "password": "pw", "email": ""})
+    assert client.post("/api/post", json={
+        "text": "hi", "kind": "yachts"}).status_code == 400
+    assert client.post("/api/post", json={
+        "text": "   "}).status_code == 400
+
+
 def test_expired_rows_not_leaked_via_api():
     store.insert_listing("house_rent", {
         "title": "old", "user_id": 1, "created": 0,
