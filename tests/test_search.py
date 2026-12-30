@@ -136,24 +136,28 @@ def test_tool_search_bad_kind_searches_all():
     assert len(out) == 3                       # all live rows
 
 
-def test_tool_no_match_returns_available_areas():
-    """Generic fix instead of enumerating cities: a miss tells
-    the model where listings DO exist — it decides what to say
-    or whether to re-search without the filter."""
+def test_tool_area_miss_returns_real_rows_elsewhere():
+    """City name / misspelt area: the tool re-runs without the
+    area and hands back REAL rows — a count alone lets the
+    model invent listings it never saw."""
     _seed()
     ss = SearchSession()
-    out = json.loads(ss._run_tool("search_listings",
-                                  {"area": "bahir dar"}))
-    assert "note" in out
+    out = json.loads(ss._run_tool(
+        "search_listings", {"kind": "house_rent",
+                            "area": "addisababa", "bedrooms": "2"}))
+    assert "addisababa" in out["note"]
+    assert [r["title"] for r in out["results"]] == ["2BR Bole"]
+    assert ss.last_results[0]["title"] == "2BR Bole"
+
+
+def test_tool_miss_everywhere_lists_areas():
+    _seed()
+    ss = SearchSession()
+    out = json.loads(ss._run_tool(
+        "search_listings", {"kind": "house_rent",
+                            "area": "bahir dar", "bedrooms": "9"}))
+    assert "results" not in out            # nothing fits at all
     assert set(out["available_areas"]) == {"Bole", "CMC"}
-
-
-def test_tool_search_nothing_matched():
-    _seed()
-    ss = SearchSession()
-    out = json.loads(ss._run_tool("search_listings",
-                                  {"area": "virginia"}))
-    assert "note" in out
 
 
 def test_tool_browse_counts_per_kind():

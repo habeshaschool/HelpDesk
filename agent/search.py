@@ -100,9 +100,29 @@ class SearchSession:
             self.filters = {f: args.get(f) for f in
                             ("kind", "area", "bedrooms", "make",
                              "model") if args.get(f)}
+            if not rows and args.get("area"):
+                # area was the only blocker? Re-run WITHOUT it and
+                # hand back real rows — a count alone invites the
+                # model to invent listings it never saw
+                rows = []
+                for k in kinds:
+                    rows += store.search(
+                        k,
+                        bedrooms=str(args.get("bedrooms") or ""),
+                        make=str(args.get("make") or ""),
+                        model=str(args.get("model") or ""),
+                        limit=lim)
+                rows.sort(key=lambda r: r.get("created") or 0,
+                          reverse=True)
+                rows = rows[:lim]
+                if rows:
+                    self.last_results = rows
+                    return json.dumps(
+                        {"note": "nothing in "
+                                 f"'{args['area']}' — these are "
+                                 "from other areas",
+                         "results": _rows(rows)})
             if not rows:
-                # tell the model where listings DO exist — it can
-                # then say so, or re-call without the bad filter
                 areas = sorted({r.get("area") for k in kinds
                                 for r in store.search(
                                     k, limit=10000)
