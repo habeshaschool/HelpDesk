@@ -196,13 +196,15 @@ def test_kind_switch_mid_conversation():
     assert ss.filters["kind"] == "car_sell"
 
 
-def test_browse_all_lists_every_kind():
+def test_browse_all_summarises_and_asks():
     _seed()
     _llm(json.dumps({"browse_all": True}))
     ss = SearchSession()
     r = ss.step("what do you have")
-    assert "house-rentals" in r and "car-sales" in r
-    assert "2BR Bole" in r and "Corolla" in r
+    # discusses what's available, asks which — not a card dump
+    assert "house-rental" in r and "car-sale" in r
+    assert "2" in r and "1" in r       # counts per kind
+    assert "interested" in r or "which" in r.lower()
     assert len(ss.last_results) == 3   # 2 live houses + 1 car
                                        # (expired row excluded)
 

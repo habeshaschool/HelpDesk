@@ -67,19 +67,23 @@ class SearchSession:
         return t
 
     def _search_all(self) -> str:
-        """'What do you have' — a few cards from every kind."""
-        parts, all_rows = [], []
+        """'What do you have' — summarise what's available per
+        service and ask which they want, rather than dumping
+        raw cards."""
+        counts = []
         for kind in store.KIND_TABLES:
-            rows = store.search(kind, limit=3)
-            all_rows += rows
+            rows = store.search(kind, limit=11)
+            self.last_results += rows
             if rows:
-                parts.append(KIND_LABEL[kind] + "s:\n" +
-                             "\n".join(_card(r) for r in rows))
-        self.last_results = all_rows
-        if not parts:
+                n = len(rows)
+                label = KIND_LABEL[kind] + ("" if n == 1 else "s")
+                counts.append(f"{n}+ {label}" if n > 10
+                              else f"{n} {label}")
+        if not counts:
             return "No listings yet — be the first to post one!"
-        return ("Here's what's listed:\n\n" + "\n\n".join(parts) +
-                "\n\nTell me what kind and area to narrow it down.")
+        return ("Right now we have " + ", ".join(counts) +
+                ". Which are you interested in — and in what "
+                "area?")
 
     def _search(self) -> str:
         rows = store.search(
