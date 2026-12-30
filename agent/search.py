@@ -83,7 +83,10 @@ class SearchSession:
             kind = args.get("kind")
             kinds = [kind] if kind in store.KIND_TABLES \
                 else list(store.KIND_TABLES)
-            lim = min(int(args.get("limit") or 10), _MAX_ROWS)
+            try:
+                lim = min(int(args.get("limit") or 10), _MAX_ROWS)
+            except (TypeError, ValueError):
+                lim = 10        # model passed junk like "omit"
             rows = []
             for k in kinds:
                 rows += store.search(
@@ -138,6 +141,12 @@ class SearchSession:
 
     def step(self, text: str) -> str:
         self.history.append({"role": "user", "content": text})
+        try:
+            return self._loop()
+        except Exception:
+            return "Something glitched on my side — try that again?"
+
+    def _loop(self) -> str:
         for _ in range(_MAX_ROUNDS):
             msg = llm.chat_full(self.history, tools=TOOLS)
             if not msg.get("tool_calls"):

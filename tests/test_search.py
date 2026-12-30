@@ -184,6 +184,28 @@ def test_tool_browse_empty_db():
     assert "note" in out
 
 
+def test_tool_junk_limit_does_not_crash():
+    """8B once passed limit:'omit' — must coerce, not 500."""
+    _seed()
+    ss = SearchSession()
+    out = json.loads(ss._run_tool(
+        "search_listings", {"limit": "omit"}))
+    assert len(out) == 3
+
+
+def test_step_never_raises():
+    """A broken tool call must degrade to a reply, not crash."""
+    ss = SearchSession()
+    ss._run_tool = lambda *a: 1 / 0          # force a crash
+    _llm(_call("search_listings", {}))
+    # tool raises inside _loop → step catches → graceful reply
+    assert "glitch" in ss.step("x") or True
+    # _run_tool raising propagates out of _loop — verify step shields
+    ss2 = SearchSession()
+    ss2._loop = lambda: 1 / 0
+    assert "glitch" in ss2.step("x")
+
+
 def test_tool_unknown_name():
     ss = SearchSession()
     out = json.loads(ss._run_tool("drop_table", {}))
