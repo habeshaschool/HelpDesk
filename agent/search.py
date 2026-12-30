@@ -11,13 +11,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import store
 from agent import llm
 from agent.post import _extract_json
-from agent.prompts import ASK_SCHEMA, ASK_SYSTEM, KIND_LABEL
+from agent.prompts import (ASK_RESPOND, ASK_SCHEMA, ASK_SYSTEM,
+                           KIND_LABEL)
 
 _SEARCH_FIELDS = ("area", "bedrooms", "make", "model")
 
 
 def _card(r: dict) -> str:
-    bits = [r.get("title") or r.get("description", "")[:60]]
+    bits = [r.get("title") or r.get("description", "")[:60]
+            or "listing"]
     for k in ("bedrooms", "make", "model", "year", "mileage",
               "area", "price", "contact"):
         if r.get(k):
@@ -47,6 +49,38 @@ class SearchSession:
         return {**ASK_SCHEMA, **{k: v for k, v in out.items()
                                  if k in ASK_SCHEMA}}
 
+    def _respond(self) -> str:
+        """Extraction found nothing — let the model phrase the
+        reply so the agent never goes blank on odd input."""
+        msgs = [
+            {"role": "system", "content": ASK_RESPOND},
+            {"role": "user",
+             "content": ("Already known: "
+                         f"{json.dumps(self.filters)}\n\n"
+                         "Conversation:\n" +
+                         "\n".join(f"{m['role']}: {m['content']}"
+                                   for m in self.history[-12:]))},
+        ]
+        t = llm.chat(msgs, max_tokens=80).strip()
+        if not t or t.startswith("{"):
+            t = "Could you say that another way?"
+        return t
+
+    def _search_all(self) -> str:
+        """'What do you have' — a few cards from every kind."""
+        parts, all_rows = [], []
+        for kind in store.KIND_TABLES:
+            rows = store.search(kind, limit=3)
+            all_rows += rows
+            if rows:
+                parts.append(KIND_LABEL[kind] + "s:\n" +
+                             "\n".join(_card(r) for r in rows))
+        self.last_results = all_rows
+        if not parts:
+            return "No listings yet — be the first to post one!"
+        return ("Here's what's listed:\n\n" + "\n\n".join(parts) +
+                "\n\nTell me what kind and area to narrow it down.")
+
     def _search(self) -> str:
         rows = store.search(
             self.filters["kind"],
@@ -70,8 +104,26 @@ class SearchSession:
         if data.get("wider"):
             self.filters["area"] = None   # "anywhere" drops the
                                           # place filter only
+        # "I didn't say house, I meant car" — llama may flag
+        # wrong_kind AND supply the real kind in one message;
+        # only reset when no replacement kind came with it
+        if data.get("wrong_kind") and not data.get("kind"):
+            self.filters["kind"] = None
 
-        if not self.filters["kind"]:
+        actionable = any(data.get(k) for k in
+                         _SEARCH_FIELDS + ("search_now", "wider",
+                                           "kind"))
+        if data.get("browse_all"):
+            reply = self._search_all()
+        elif data.get("wrong_kind") and not self.filters["kind"]:
+            reply = ("You're right — I shouldn't have guessed. "
+                     "What are you looking for — a house to rent, "
+                     "a car to rent, or a car to buy?")
+        elif not actionable:
+            # extraction gave nothing the pipeline can use —
+            # let the model respond naturally instead of repeating
+            reply = self._respond()
+        elif not self.filters["kind"]:
             reply = ("What are you looking for — a house to rent, "
                      "a car to rent, or a car to buy?")
         elif not self.filters.get("area") and not \

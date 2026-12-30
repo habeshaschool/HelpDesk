@@ -110,10 +110,10 @@ def test_card_falls_back_to_description():
 
 # ---------- SearchSession ----------
 
-def test_no_kind_asks_kind():
-    _llm("{}")
+def test_kind_question_when_actionable_but_no_kind():
+    _llm(json.dumps({"area": "Bole"}))   # extracted a filter, no kind
     ss = SearchSession()
-    r = ss.step("hello")
+    r = ss.step("in bole")
     assert "looking for" in r
 
 
@@ -164,11 +164,19 @@ def test_no_results_offers_widen():
     assert "Nothing matches" in r and "widen" in r
 
 
-def test_garbage_llm_reply_asks_kind():
-    _llm("I have no idea what you mean")
+def test_garbage_llm_reply_falls_back_to_respond():
+    # extraction call returns prose, respond call writes a reply
+    _llm("I have no idea", "What sort of thing are you after?")
     ss = SearchSession()
-    assert "looking for" in ss.step("???")
+    r = ss.step("???")
+    assert r == "What sort of thing are you after?"
     assert ss.filters["kind"] is None
+
+
+def test_respond_fallback_on_json_or_empty():
+    _llm("{}", "{}")                     # both calls return JSON junk
+    ss = SearchSession()
+    assert ss.step("hmm") == "Could you say that another way?"
 
 
 def test_unknown_llm_keys_dropped():
@@ -186,6 +194,62 @@ def test_kind_switch_mid_conversation():
     ss.step("house in bole")
     r = ss.step("actually a car to buy")
     assert ss.filters["kind"] == "car_sell"
+
+
+def test_browse_all_lists_every_kind():
+    _seed()
+    _llm(json.dumps({"browse_all": True}))
+    ss = SearchSession()
+    r = ss.step("what do you have")
+    assert "house-rentals" in r and "car-sales" in r
+    assert "2BR Bole" in r and "Corolla" in r
+    assert len(ss.last_results) == 3   # 2 live houses + 1 car
+                                       # (expired row excluded)
+
+
+def test_browse_all_empty_db():
+    _llm(json.dumps({"browse_all": True}))
+    ss = SearchSession()
+    r = ss.step("what's available")
+    assert "No listings yet" in r
+
+
+def test_wrong_kind_resets_and_apologizes():
+    _llm(json.dumps({"kind": "house_rent"}),
+         json.dumps({"wrong_kind": True}))
+    ss = SearchSession()
+    ss.step("I want to rent")                  # llama guessed
+    r = ss.step("I didn't say house!")
+    assert ss.filters["kind"] is None          # back to kind question
+    assert "shouldn't have guessed" in r
+
+
+def test_wrong_kind_with_correction_keeps_new_kind():
+    """'I didn't say house, I meant a car' — wrong_kind AND a
+    replacement kind in the same message: the correction wins,
+    no apology, no reset."""
+    _seed()
+    _llm(json.dumps({"kind": "house_rent"}),
+         json.dumps({"wrong_kind": True, "kind": "car_sell",
+                     "search_now": True}))
+    ss = SearchSession()
+    ss.step("I want to rent")
+    r = ss.step("no I meant a car to buy")
+    assert ss.filters["kind"] == "car_sell"
+    assert "shouldn't have guessed" not in r
+    assert "Corolla" in r                      # went straight to search
+
+
+def test_card_never_starts_empty():
+    c = _card({"title": "", "description": "", "area": "Bole"})
+    assert c.startswith("  · listing")
+
+
+def test_search_now_without_kind_asks_kind():
+    _llm(json.dumps({"search_now": True}))
+    ss = SearchSession()
+    r = ss.step("just show me")
+    assert "looking for" in r
 
 
 def test_followup_sees_last_results():

@@ -63,12 +63,18 @@ Given the conversation, reply with JSON only — no prose:
 {{
   "kind": null, "area": null, "bedrooms": null,
   "make": null, "model": null,
-  "search_now": false, "wider": false
+  "search_now": false, "wider": false, "wrong_kind": false,
+  "browse_all": false
 }}
 
 Rules:
 - "kind": infer it from what they want — "house to rent" ->
   house_rent, "car to buy" -> car_sell, "rent a car" -> car_rent.
+  NEVER guess — "I want to rent" alone is ambiguous, leave null.
+- "browse_all": true when the user asks to see everything
+  ("what do you have", "show me all listings", "what's available").
+- "wrong_kind": true when the user questions or corrects the kind
+  we assumed ("I didn't say house", "it could be a car").
 - "area": the neighbourhood/city they mention, else null.
 - "bedrooms"/"make"/"model": only if the user gave them.
 - "search_now": true when the user wants results now ("just show
@@ -78,4 +84,15 @@ Rules:
 
 ASK_SCHEMA = {"kind": None, "area": None, "bedrooms": None,
               "make": None, "model": None,
-              "search_now": False, "wider": False}
+              "search_now": False, "wider": False,
+              "wrong_kind": False, "browse_all": False}
+
+# fallback when extraction yields nothing actionable — let the
+# model itself write the next short reply
+ASK_RESPOND = """\
+You are the search assistant for a listings site (houses to rent,
+cars to rent, cars to buy). The extraction step found nothing
+actionable in the user's last message — write ONE short, natural
+reply. Either answer their question briefly or ask the single
+most useful clarifying question (kind of thing, or area). Keep it
+under 30 words, plain text, no JSON."""
