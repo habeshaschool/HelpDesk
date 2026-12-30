@@ -209,6 +209,24 @@ def test_browse_all_summarises_and_asks():
                                        # (expired row excluded)
 
 
+def test_browse_group_rent_only():
+    _seed()                                   # 2 houses + 1 car sale
+    _llm(json.dumps({"browse_all": True,
+                     "browse_group": "rent"}))
+    ss = SearchSession()
+    r = ss.step("what do you have for rent")
+    assert "house-rental" in r
+    assert "car-sale" not in r                # sales filtered out
+
+
+def test_browse_group_invalid_falls_back_to_all():
+    _seed()
+    _llm(json.dumps({"browse_all": True, "browse_group": "x"}))
+    ss = SearchSession()
+    r = ss.step("show everything")
+    assert "house-rental" in r and "car-sale" in r
+
+
 def test_browse_all_empty_db():
     _llm(json.dumps({"browse_all": True}))
     ss = SearchSession()

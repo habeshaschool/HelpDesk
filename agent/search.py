@@ -94,13 +94,15 @@ class SearchSession:
             t = "Could you say that another way?"
         return t
 
-    def _search_all(self) -> str:
+    def _search_all(self, group: str | None = None) -> str:
         """'What do you have' — summarise what's available per
         service and ask which they want, rather than dumping
-        raw cards."""
+        raw cards. group='rent'/'sell' limits the catalogue."""
+        kinds = [k for k in store.KIND_TABLES
+                 if not group or k.endswith(f"_{group}")]
         counts = []
         self.last_results = []
-        for kind in store.KIND_TABLES:
+        for kind in kinds:
             rows = store.search(kind, limit=10000)
             self.last_results += rows
             if rows:
@@ -155,7 +157,9 @@ class SearchSession:
                          _SEARCH_FIELDS + ("search_now", "wider",
                                            "kind"))
         if data.get("browse_all"):
-            reply = self._search_all()
+            g = data.get("browse_group")
+            reply = self._search_all(
+                g if g in ("rent", "sell") else None)
         elif data.get("wrong_kind") and not self.filters["kind"]:
             reply = ("You're right — I shouldn't have guessed. "
                      "What are you looking for — a house to rent, "

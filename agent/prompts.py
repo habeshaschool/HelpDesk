@@ -84,7 +84,7 @@ Given the conversation, reply with JSON only — no prose:
   "kind": null, "area": null, "bedrooms": null,
   "make": null, "model": null,
   "search_now": false, "wider": false, "wrong_kind": false,
-  "browse_all": false, "question": false
+  "browse_all": false, "browse_group": null, "question": false
 }}
 
 Rules:
@@ -94,7 +94,9 @@ Rules:
   NEVER guess — "I want to rent" or "I want to buy" alone is
   ambiguous, leave null.
 - "browse_all": true ONLY when the user explicitly asks to see
-  the full catalogue ("what do you have", "show me everything").
+  the catalogue ("what do you have", "show me everything").
+- "browse_group": "rent" when they said 'for rent'/'to rent',
+  "sell" when they said 'for sale'/'to buy', else null.
 - "wrong_kind": true when the user questions or corrects the kind
   we assumed ("I didn't say house", "it could be a car").
 - "question": true when the user asks a QUESTION — about the
@@ -128,6 +130,9 @@ Examples:
 - "show me the second one" -> {"question":true}
 - "is it still available" -> {"question":true}
 - "what do you have" -> {"browse_all":true}
+- "what do you have for rent" -> {"browse_all":true,
+  "browse_group":"rent"}
+- "what's for sale" -> {"browse_all":true,"browse_group":"sell"}
 - "just show me cars" -> {"kind":"car_sell","search_now":true}
 - "anywhere is fine" -> {"wider":true}
 - "something cheaper" -> {"question":true}
@@ -137,7 +142,7 @@ ASK_SCHEMA = {"kind": None, "area": None, "bedrooms": None,
               "make": None, "model": None,
               "search_now": False, "wider": False,
               "wrong_kind": False, "browse_all": False,
-              "question": False}
+              "browse_group": None, "question": False}
 
 # fallback when extraction yields nothing actionable — let the
 # model itself write the next short reply
