@@ -36,14 +36,24 @@ function add(cls,txt){
   const d=document.createElement("div");
   d.className="bubble "+cls; d.textContent=txt;
   chat.appendChild(d); chat.scrollTop=chat.scrollHeight;}
+function thinking(){
+  const d=document.createElement("div");
+  d.className="thinking";
+  d.innerHTML='<span class="tdots"><i></i><i></i><i></i></span>'+
+             '<span>agent is thinking…</span>';
+  chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
 async function send(){
   const t=inEl.value.trim();if(!t)return;inEl.value="";
   add("q-bubble",t);
-  const r=await fetch("/api/post",{method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({text:t,kind:kind.value})});
-  const j=await r.json();
-  add("a-bubble",r.ok?j.reply:("Error: "+(j.detail||r.status)));}
+  const th=thinking();
+  try{
+    const r=await fetch("/api/post",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text:t,kind:kind.value})});
+    const j=await r.json();
+    add("a-bubble",r.ok?j.reply:("Error: "+(j.detail||r.status)));
+  }catch(e){add("a-bubble","Network error — is the server up?");}
+  finally{th.remove();}}
 const inEl=document.getElementById("in"),
       kind=document.getElementById("kind");
 kind.onchange=()=>{chat.innerHTML="";

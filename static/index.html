@@ -32,14 +32,24 @@ function add(cls,txt){
   chat.appendChild(d); chat.scrollTop=chat.scrollHeight;}
 add("a-bubble","Hi — what are you looking for? A house to rent, "+
    "a house to buy, a car to rent, or a car to buy?");
+function thinking(){
+  const d=document.createElement("div");
+  d.className="thinking";
+  d.innerHTML='<span class="tdots"><i></i><i></i><i></i></span>'+
+             '<span>agent is thinking…</span>';
+  chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
 async function send(){
   const t=inEl.value.trim();if(!t)return;inEl.value="";
   add("q-bubble",t);
-  const r=await fetch("/api/ask",{method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({text:t})});
-  const j=await r.json();
-  add("a-bubble",r.ok?j.reply:("Error: "+(j.detail||r.status)));}
+  const th=thinking();
+  try{
+    const r=await fetch("/api/ask",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text:t})});
+    const j=await r.json();
+    add("a-bubble",r.ok?j.reply:("Error: "+(j.detail||r.status)));
+  }catch(e){add("a-bubble","Network error — is the server up?");}
+  finally{th.remove();}}
 const inEl=document.getElementById("in");
 async function out(){await fetch("/api/logout",{method:"POST"});
   location.reload();}
