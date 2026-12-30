@@ -71,8 +71,17 @@ class SearchSession:
             self.filters = {f: args.get(f) for f in
                             ("kind", "area", "bedrooms", "make",
                              "model") if args.get(f)}
-            return json.dumps(_rows(rows) or
-                              {"note": "nothing matched"})
+            if not rows:
+                # tell the model where listings DO exist — it can
+                # then say so, or re-call without the bad filter
+                areas = sorted({r.get("area") for k in kinds
+                                for r in store.search(
+                                    k, limit=10000)
+                                if r.get("area")})
+                return json.dumps(
+                    {"note": "nothing matched",
+                     "available_areas": areas})
+            return json.dumps(_rows(rows))
 
         return json.dumps({"error": f"unknown tool {name}"})
 

@@ -89,7 +89,9 @@ Rules:
   which area) instead of calling a tool. "I want to rent" alone
   is ambiguous — ask house or car.
 - "for rent" = *_rent kinds; "for sale"/"to buy" = *_sell kinds.
-- "addis ababa"/"addis" is the whole city — search with no area.
+- If a search returns available_areas, tell the user where
+  listings exist — or re-search without the area if they clearly
+  meant the whole city ("addis ababa").
 - Answer ONLY from tool results — never invent listings, prices,
   areas, or contacts.
 - Questions about the conversation or a listing already shown:

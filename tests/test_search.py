@@ -136,6 +136,18 @@ def test_tool_search_bad_kind_searches_all():
     assert len(out) == 3                       # all live rows
 
 
+def test_tool_no_match_returns_available_areas():
+    """Generic fix instead of enumerating cities: a miss tells
+    the model where listings DO exist — it decides what to say
+    or whether to re-search without the filter."""
+    _seed()
+    ss = SearchSession()
+    out = json.loads(ss._run_tool("search_listings",
+                                  {"area": "bahir dar"}))
+    assert "note" in out
+    assert set(out["available_areas"]) == {"Bole", "CMC"}
+
+
 def test_tool_search_nothing_matched():
     _seed()
     ss = SearchSession()
