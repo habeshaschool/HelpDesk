@@ -1,12 +1,13 @@
 <!doctype html>
-<html><head><meta charset="utf8"><title>Post — RentLink</title>
+<html><head><meta charset="utf8"><title>Post — HelpDesk</title>
 <link rel="stylesheet" href="/static/app.css"></head>
 <body>
 <header>
-  <h1>RentLink</h1>
+  <h1>HelpDesk</h1>
   <nav>
     <a href="/">Find</a>
     <a href="/post" class="active">Post yours</a>
+    <a href="/admin" id="adminlink" hidden>Admin</a>
   </nav>
   <span id="userbox"></span>
 </header>
@@ -28,8 +29,13 @@
 </main>
 <script>
 fetch("/api/me").then(r=>r.ok?r.json():location.href="/login")
- .then(u=>{userbox.innerHTML=
-   `Signed in as ${u.phone||u.email} · <a href="#" onclick="out();return false">log out</a>`;
+ .then(u=>{if(u.admin)adminlink.hidden=false;
+   userbox.innerHTML=
+   `<span id="who">${u.phone||u.email} ▾</span>
+       <div class="menu" id="menu" hidden>
+       <a href="/account">Change password</a>
+       <a href="#" onclick="out();return false">Log out</a></div>`;
+   bindMenu();
    add("a-bubble","Tell me what you have — e.g. 'a 2-bedroom "
        +"house in Bole for 25k a month'.");});
 function add(cls,txt){
@@ -59,6 +65,8 @@ const inEl=document.getElementById("in"),
 kind.onchange=()=>{chat.innerHTML="";
   add("a-bubble","New "+kind.options[kind.selectedIndex].text+
       " listing — describe it.");};
+document.addEventListener("click",e=>{const m=document.getElementById("menu");if(m&&!userbox.contains(e.target))m.hidden=true});
+function bindMenu(){who.onclick=()=>menu.hidden=!menu.hidden;}
 async function out(){await fetch("/api/logout",{method:"POST"});
  location.href="/login";}
 </script></body></html>

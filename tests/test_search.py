@@ -389,4 +389,4 @@ def test_system_prompt_sent_first():
     llm.chat_full = grab
     SearchSession().step("hello")
     assert captured["m"][0]["role"] == "system"
-    assert "RentLink" in captured["m"][0]["content"]
+    assert "HelpDesk" in captured["m"][0]["content"]

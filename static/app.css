@@ -1,6 +1,6 @@
-/* RentLink theme — dark charcoal + emerald accent */
+/* HelpDesk theme — dark charcoal + emerald accent */
 :root { --bg:#14171a; --panel:#1d2126; --panel2:#151a1e;
-        --text:#e9e5dc; --muted:#8f9690; --line:#2c333a;
+        --text:#e9e5dc; --muted:#a8b0aa; --line:#2c333a;
         --accent:#3ecf8e; --accent-dim:#17372b; --bad:#e0605c; }
 * { box-sizing:border-box; }
 body { margin:0; font:14px/1.5 system-ui,sans-serif;
@@ -70,3 +70,13 @@ button.primary:hover { background:#2fb87c; color:#0c1611; }
 .hint { color:var(--muted); font-size:13px; }
 .err { color:var(--bad); font-size:13px; }
 .authbox { max-width:360px; margin:60px auto; }
+
+#userbox { position:relative; cursor:pointer; user-select:none; }
+#userbox .menu { position:absolute; right:0; top:calc(100% + 6px);
+                 background:var(--panel); border:1px solid var(--line);
+                 border-radius:8px; min-width:150px; z-index:10;
+                 box-shadow:0 6px 18px rgba(0,0,0,.4); }
+#userbox .menu a { display:block; padding:8px 14px;
+                   color:var(--text); font-size:13px; }
+#userbox .menu a:hover { background:var(--panel2);
+                         text-decoration:none; }

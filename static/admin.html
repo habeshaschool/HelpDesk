@@ -1,0 +1,93 @@
+<!doctype html>
+<html><head><meta charset="utf8"><title>Admin — HelpDesk</title>
+<link rel="stylesheet" href="/static/app.css"></head>
+<body>
+<header>
+  <h1>HelpDesk</h1>
+  <nav>
+    <a href="/">Find</a>
+    <a href="/post">Post yours</a>
+    <a href="/admin" class="active">Admin</a>
+  </nav>
+  <span id="userbox"></span>
+</header>
+<main>
+  <div class="panel">
+    <h3>Live listings</h3>
+    <div id="counts" class="hint">loading…</div>
+  </div>
+  <div class="panel">
+    <h3>Listing lifetime</h3>
+    <p class="hint">Days a post stays live before it expires.</p>
+    <div class="chatbar">
+      <input id="ttl" type="number" min="1" placeholder="days">
+      <button class="primary" onclick="saveTtl()">Save</button>
+    </div>
+    <div id="ttlmsg" class="hint"></div>
+  </div>
+  <div class="panel">
+    <h3>Users</h3>
+    <p class="hint">Only admins can promote — signups have no path
+    to admin.</p>
+    <div id="users"></div>
+  </div>
+  <div class="panel">
+    <h3>Expiry sweep</h3>
+    <p class="hint">Runs hourly in the background — or force it.</p>
+    <button onclick="sweep()">Clean expired now</button>
+    <div id="sweepmsg" class="hint"></div>
+  </div>
+</main>
+<script>
+fetch("/api/me").then(r=>r.ok?r.json():location.href="/login")
+ .then(u=>{userbox.innerHTML=
+   `<span id="who">${u.phone||u.email} ▾</span>
+       <div class="menu" id="menu" hidden>
+       <a href="/account">Change password</a>
+       <a href="#" onclick="out();return false">Log out</a></div>`;
+   bindMenu();
+   load();});
+async function load(){
+  const r=await fetch("/api/admin/state");
+  if(r.status===403){document.querySelector("main").innerHTML=
+    '<div class="panel"><h3>Admin only</h3></div>';return;}
+  const j=await r.json();
+  counts.innerHTML=Object.entries(j.live_counts)
+    .map(([k,n])=>`<div>${k}: <b>${n}</b></div>`).join("");
+  ttl.value=j.post_ttl_days;
+  users.innerHTML=j.users.map(u=>{
+    const badge=u.super
+      ?' <b style="color:var(--accent)">super admin</b>'
+      :u.admin?' <b style="color:var(--accent)">admin</b>':"";
+    const btn=u.super?""
+      :`<button onclick="toggle(${u.id},${u.admin?0:1})">`+
+       `${u.admin?"demote":"make admin"}</button>`;
+    return `<div style="display:flex;gap:8px;align-items:center;`+
+      `margin:4px 0"><span style="flex:1">`+
+      `${u.phone||u.email||"(no contact)"}${badge}</span>${btn}</div>`;
+  }).join("");}
+async function toggle(id,grant){
+  const r=await fetch(`/api/admin/users/${id}/admin?grant=${grant}`,
+                      {method:"POST"});
+  if(!r.ok){const j=await r.json().catch(()=>({}));
+    alert(j.detail||"failed");}
+  load();}
+async function saveTtl(){
+  const r=await fetch("/api/admin/ttl",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({days:parseInt(ttl.value||"0")})});
+  const j=await r.json().catch(()=>({}));
+  ttlmsg.textContent=r.ok?`saved: ${ttl.value} days`
+    :(j.detail||"save failed");}
+async function sweep(){
+  const r=await fetch("/api/admin/clean",{method:"POST"});
+  const j=await r.json().catch(()=>({}));
+  sweepmsg.textContent=r.ok
+    ?`removed ${j.removed} expired listing(s)`
+    :(j.detail||"sweep failed");
+  load();}
+document.addEventListener("click",e=>{const m=document.getElementById("menu");if(m&&!userbox.contains(e.target))m.hidden=true});
+function bindMenu(){who.onclick=()=>menu.hidden=!menu.hidden;}
+async function out(){await fetch("/api/logout",{method:"POST"});
+ location.href="/login";}
+</script></body></html>

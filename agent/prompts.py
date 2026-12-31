@@ -74,7 +74,7 @@ ASK = {
 
 # ---------- search agent (tool-calling) ----------
 
-AGENT_SYSTEM = """You are RentLink's listings assistant. Services:
+AGENT_SYSTEM = """You are HelpDesk's listings assistant. Services:
 - house_rent: houses to rent   - house_sell: houses to buy
 - car_rent: cars to rent       - car_sell: cars to buy
 

@@ -1,5 +1,5 @@
-"""FastAPI surface — auth + static pages for now."""
-import os, sys
+"""FastAPI surface — auth, agents, admin + static pages."""
+import os, sys, threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from contextlib import asynccontextmanager
@@ -13,15 +13,29 @@ import store
 from agent.post import PostSession
 from agent.search import SearchSession
 
+_SWEEP_SECS = 3600        # expiry sweep cadence
+_stop = threading.Event()
+
+
+def _sweeper():
+    """Hourly expiry cleanup — sqlite has no TTL, and boot-time
+    cleaning alone leaves dead rows up between restarts."""
+    while not _stop.wait(_SWEEP_SECS):
+        if n := store.clean_expired():
+            print(f"sweeper cleaned {n} expired listings")
+
 
 @asynccontextmanager
 async def _lifespan(_app):
     store.init()
     if n := store.clean_expired():
         print(f"cleaned {n} expired listings")
+    t = threading.Thread(target=_sweeper, daemon=True)
+    t.start()
     yield
+    _stop.set()
 
-app = FastAPI(title="RentLink", lifespan=_lifespan)
+app = FastAPI(title="HelpDesk", lifespan=_lifespan)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = os.path.join(ROOT, "static")
 COOKIE = "session"          # http-only cookie name
@@ -80,7 +94,27 @@ def me(req: Request) -> dict:
     u = current_user(req)
     if not u:
         raise HTTPException(401, "not signed in")
-    return {"id": u["id"], "phone": u["phone"], "email": u["email"]}
+    return {"id": u["id"], "phone": u["phone"], "email": u["email"],
+            "admin": bool(u.get("admin"))}
+
+
+class PwIn(BaseModel):
+    current: str = ""
+    new: str = ""
+
+
+@app.post("/api/password")
+def change_password(body: PwIn, req: Request) -> dict:
+    u = current_user(req)
+    if not u:
+        raise HTTPException(401, "not signed in")
+    ident = u["phone"] or u["email"]
+    if not store.check_login(ident, body.current):
+        raise HTTPException(400, "current password is wrong")
+    if len(body.new) < 4:
+        raise HTTPException(400, "new password too short")
+    store.update_password(u["id"], body.new)
+    return {"ok": True}
 
 
 class ChatIn(BaseModel):
@@ -123,6 +157,68 @@ def ask_chat(body: ChatIn, req: Request, resp: Response) -> dict:
     return {"reply": ss.step(body.text.strip())}
 
 
+# ---------- admin ----------
+
+def _admin(req: Request) -> dict:
+    u = current_user(req)
+    if not u or not u.get("admin"):
+        raise HTTPException(403, "admin only")
+    return u
+
+
+@app.get("/api/admin/state")
+def admin_state(req: Request) -> dict:
+    _admin(req)
+    counts = store.live_counts()
+    users = store.list_users()
+    for u in users:
+        u["super"] = store.is_super(u)
+    return {"post_ttl_days": store.get_setting("post_ttl_days", "7"),
+            "live_counts": counts,
+            "users": users}
+
+
+class TtlIn(BaseModel):
+    days: int
+
+
+@app.post("/api/admin/ttl")
+def admin_ttl(body: TtlIn, req: Request) -> dict:
+    _admin(req)
+    if body.days <= 0:
+        raise HTTPException(400, "days must be > 0")
+    store.set_setting("post_ttl_days", str(body.days))
+    return {"post_ttl_days": body.days}
+
+
+@app.post("/api/admin/clean")
+def admin_clean(req: Request) -> dict:
+    _admin(req)
+    return {"removed": store.clean_expired()}
+
+
+@app.post("/api/admin/users/{uid}/admin")
+def admin_toggle(uid: int, req: Request) -> dict:
+    """Promote/demote — admins only, and you can't cut the branch
+    you're standing on (self-demotion or the last admin)."""
+    me = _admin(req)
+    target = next((u for u in store.list_users() if u["id"] == uid),
+                  None)
+    if not target:
+        raise HTTPException(404, "no such user")
+    grant = req.query_params.get("grant", "true").lower() \
+        in ("1", "true", "yes")   # '0'/'banana' → demote, never grant
+    if not grant:
+        if store.is_super(target):
+            raise HTTPException(400, "can't demote the super admin")
+        if uid == me["id"]:
+            raise HTTPException(400, "can't demote yourself")
+        if target["admin"] and store.admin_count() <= 1:
+            raise HTTPException(400, "can't demote the last admin")
+    store.set_admin(uid, grant)
+    return {"id": uid, "admin": grant}
+
+
 def _page(name: str) -> FileResponse:
     return FileResponse(os.path.join(STATIC, f"{name}.html"))
 
@@ -145,6 +241,16 @@ def login_page() -> FileResponse:
 @app.get("/post")
 def post_page() -> FileResponse:
     return _page("post")
+
+
+@app.get("/admin")
+def admin_page() -> FileResponse:
+    return _page("admin")
+
+
+@app.get("/account")
+def account_page() -> FileResponse:
+    return _page("account")
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

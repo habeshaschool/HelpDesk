@@ -42,6 +42,11 @@ def init() -> None:
         c.execute("""CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY, phone TEXT, email TEXT,
             pw_hash TEXT, created REAL)""")
+        try:                       # existing dbs predate the flag
+            c.execute("ALTER TABLE users ADD COLUMN "
+                      "admin INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         c.execute("""CREATE TABLE IF NOT EXISTS sessions (
             token TEXT PRIMARY KEY, user_id INTEGER, created REAL)""")
         for kind, table in KIND_TABLES.items():
@@ -52,6 +57,7 @@ def init() -> None:
         c.execute("""CREATE TABLE IF NOT EXISTS tg_links (
             chat_id TEXT PRIMARY KEY, user_id INTEGER,
             created REAL)""")
+    ensure_super()
 
 
 # ---------- users / sessions ----------
@@ -100,6 +106,14 @@ def check_login(ident: str, password: str) -> int | None:
     return None
 
 
+def update_password(user_id: int, password: str) -> None:
+    """Rehash + store — caller verifies the old one first."""
+    salt = secrets.token_hex(8)
+    with _conn() as c:
+        c.execute("UPDATE users SET pw_hash=? WHERE id=?",
+                  (salt + "$" + _hash(password, salt), user_id))
+
+
 def issue_session(user_id: int) -> str:
     tok = secrets.token_hex(16)
     with _conn() as c:
@@ -125,6 +139,59 @@ def user_for(token: str | None) -> dict | None:
 def drop_session(token: str) -> None:
     with _conn() as c:
         c.execute("DELETE FROM sessions WHERE token=?", (token,))
+
+
+def set_admin(user_id: int, flag: bool) -> None:
+    with _conn() as c:
+        c.execute("UPDATE users SET admin=? WHERE id=?",
+                  (1 if flag else 0, user_id))
+
+
+def is_super(u: dict) -> bool:
+    """The one permanent admin — set via SUPER_ADMIN env."""
+    return (u.get("email") or "").lower() == \
+        config.SUPER_ADMIN.lower()
+
+
+def ensure_super() -> None:
+    """Boot-time guarantee: the super admin exists and holds
+    admin. First boot creates the account with the env
+    password — change it from /account after."""
+    if not config.SUPER_ADMIN:
+        return              # env explicitly blank → no super
+    with _conn() as c:
+        exists = c.execute("SELECT id FROM users WHERE email=?",
+                           (config.SUPER_ADMIN.lower(),)).fetchone()
+    if not exists:
+        create_user(email=config.SUPER_ADMIN.lower(),
+                    password=config.SUPER_ADMIN_PASSWORD)
+    with _conn() as c:
+        c.execute("UPDATE users SET admin=1 WHERE email=?",
+                  (config.SUPER_ADMIN.lower(),))
+
+
+def live_counts() -> dict:
+    """Active unexpired rows per kind — admin dashboard."""
+    now = time.time()
+    with _conn() as c:
+        return {k: c.execute(
+            f"SELECT COUNT(*) n FROM {t} WHERE active=1 "
+            "AND (expires=0 OR expires>?)", (now,)).fetchone()["n"]
+            for k, t in KIND_TABLES.items()}
+
+
+def admin_count() -> int:
+    with _conn() as c:
+        return c.execute("SELECT COUNT(*) n FROM users "
+                         "WHERE admin=1").fetchone()["n"]
+
+
+def list_users() -> list[dict]:
+    """id/contact/admin only — pw_hash never leaves the store."""
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, phone, email, admin, created FROM users "
+            "ORDER BY id")]
 
 
 def tg_link(chat_id: str, user_id: int) -> None:

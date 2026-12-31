@@ -1,12 +1,13 @@
 <!doctype html>
-<html><head><meta charset="utf8"><title>RentLink</title>
+<html><head><meta charset="utf8"><title>HelpDesk</title>
 <link rel="stylesheet" href="/static/app.css"></head>
 <body>
 <header>
-  <h1>RentLink</h1>
+  <h1>HelpDesk</h1>
   <nav>
     <a href="/" class="active">Find</a>
     <a href="/post">Post yours</a>
+    <a href="/admin" id="adminlink" hidden>Admin</a>
   </nav>
   <span id="userbox"></span>
 </header>
@@ -23,9 +24,14 @@
 </main>
 <script>
 fetch("/api/me").then(r=>r.ok?r.json():null).then(u=>{
+  if(u&&u.admin)adminlink.hidden=false;
   userbox.innerHTML = u
-    ? `Signed in as ${u.phone||u.email} · <a href="#" onclick="out();return false">log out</a>`
-    : `<a href="/login">Log in</a> · <a href="/signup">Sign up</a>`;});
+    ? `<span id="who">${u.phone||u.email} ▾</span>
+       <div class="menu" id="menu" hidden>
+       <a href="/account">Change password</a>
+       <a href="#" onclick="out();return false">Log out</a></div>`
+    : `<a href="/login">Log in</a> · <a href="/signup">Sign up</a>`;
+  if(u)bindMenu();});
 function add(cls,txt){
   const d=document.createElement("div");
   d.className="bubble "+cls; d.textContent=txt;
@@ -51,6 +57,8 @@ async function send(){
   }catch(e){add("a-bubble","Network error — is the server up?");}
   finally{th.remove();}}
 const inEl=document.getElementById("in");
+document.addEventListener("click",e=>{const m=document.getElementById("menu");if(m&&!userbox.contains(e.target))m.hidden=true});
+function bindMenu(){who.onclick=()=>menu.hidden=!menu.hidden;}
 async function out(){await fetch("/api/logout",{method:"POST"});
   location.reload();}
 </script></body></html>

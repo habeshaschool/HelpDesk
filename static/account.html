@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><meta charset="utf8"><title>Account — HelpDesk</title>
+<link rel="stylesheet" href="/static/app.css"></head>
+<body>
+<header>
+  <h1>HelpDesk</h1>
+  <nav>
+    <a href="/">Find</a>
+    <a href="/post">Post yours</a>
+    <a href="/admin" id="adminlink" hidden>Admin</a>
+  </nav>
+  <span id="userbox"></span>
+</header>
+<main>
+  <div class="panel authbox">
+    <h3 style="margin:0 0 10px">Change password</h3>
+    <input id="cur" type="password" placeholder="Current password">
+    <input id="new" type="password" placeholder="New password"
+      style="margin-top:6px" onkeydown="if(event.key==='Enter')go()">
+    <button class="primary" style="width:100%;margin-top:10px"
+      onclick="go()">Change</button>
+    <p class="err" id="err"></p>
+    <p class="hint" id="ok"></p>
+  </div>
+</main>
+<script>
+fetch("/api/me").then(r=>r.ok?r.json():location.href="/login")
+ .then(u=>{if(u.admin)adminlink.hidden=false;
+   userbox.innerHTML=
+   `<span id="who">${u.phone||u.email} ▾</span>
+       <div class="menu" id="menu" hidden>
+       <a href="/account">Change password</a>
+       <a href="#" onclick="out();return false">Log out</a></div>`;
+   bindMenu();});
+async function go(){
+  err.textContent="";ok.textContent="";
+  const r=await fetch("/api/password",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({current:cur.value,new:newEl.value})});
+  const j=await r.json();
+  if(r.ok){ok.textContent="Password changed.";cur.value=newEl.value="";}
+  else err.textContent=j.detail||"failed";}
+const cur=document.getElementById("cur"),
+      newEl=document.getElementById("new");
+document.addEventListener("click",e=>{const m=document.getElementById("menu");if(m&&!userbox.contains(e.target))m.hidden=true});
+function bindMenu(){who.onclick=()=>menu.hidden=!menu.hidden;}
+async function out(){await fetch("/api/logout",{method:"POST"});
+ location.href="/login";}
+</script></body></html>
