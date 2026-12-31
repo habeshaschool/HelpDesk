@@ -82,6 +82,8 @@ class SearchSession:
     def __init__(self):
         self.filters: dict = {"kind": None}
         self.last_results: list[dict] = []
+        self._missed = ""          # area that matched nothing
+        self._areas: list = []     # areas that do have listings
         self.history: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM}]
 
@@ -171,17 +173,64 @@ class SearchSession:
                                 for r in store.search(
                                     k, limit=10000)
                                 if r.get("area")})
+                self._missed = str(args.get("area") or "")
+                self._areas = areas
                 return json.dumps(
-                    {"note": "nothing matched",
+                    {"note": f"no listings in '{self._missed or
+                              'that area'}' — listings exist ONLY "
+                             "in the areas listed below; say that "
+                             "plainly and offer to show them",
                      "available_areas": areas})
             return json.dumps(_rows(rows))
 
         return json.dumps({"error": f"unknown tool {name}"})
 
+    # ---------- honesty ----------
+
+    def _real_reply(self, reply: str) -> bool:
+        """Every phone-length number the model says must come from
+        a real source — a returned row or the user's own message
+        (echoing their number is fine). The 8B sometimes invents
+        whole listings, contacts included. Short numbers (years,
+        prices) pass under the 7-digit bar."""
+        digits = lambda s: re.findall(r"\d{7,}",
+                                      re.sub(r"[^\d]", "", s))
+        src = [str(v) for r in self.last_results
+               for v in r.values()]
+        src += [m.get("content") or "" for m in self.history
+                if m.get("role") == "user"]
+        known = {n for s in src for n in digits(s)}
+        return all(n in known for n in digits(reply))
+
+    def _fallback_reply(self) -> str:
+        """Deterministic answer when the model fabricated data —
+        honest beats fluent."""
+        if self._missed:
+            areas = ", ".join(self._areas) or "none yet"
+            return (f"Nothing listed in {self._missed} — we only "
+                    f"have listings in: {areas}. Want to see them?")
+        if self.last_results:
+            lines = [f"- {r.get('title') or 'listing'} — "
+                     f"{r.get('area') or 'area n/a'}, "
+                     f"{r.get('price') or 'price n/a'}, "
+                     f"contact {r.get('contact') or 'n/a'}"
+                     for r in self.last_results[:10]]
+            return "Here's what's actually listed:\n" + \
+                "\n".join(lines)
+        return "Nothing matched that search."
+
+    def _finish(self, reply: str) -> str:
+        reply = reply if self._real_reply(reply) \
+            else self._fallback_reply()
+        self.history.append({"role": "assistant",
+                             "content": reply})
+        return reply
+
     # ---------- agent loop ----------
 
     def step(self, text: str) -> str:
         self.history.append({"role": "user", "content": text})
+        self._missed, self._areas = "", []
         try:
             return self._loop()
         except Exception:
@@ -207,9 +256,7 @@ class SearchSession:
                 reply = (msg.get("content") or "").strip()
                 if not reply:
                     reply = "Could you say that another way?"
-                self.history.append(
-                    {"role": "assistant", "content": reply})
-                return reply
+                return self._finish(reply)
             self.history.append(msg)          # the call itself
             for tc in msg["tool_calls"]:
                 fn = tc.get("function", {})
@@ -226,5 +273,4 @@ class SearchSession:
         msg = llm.chat_full(self.history)
         reply = (msg.get("content") or "").strip() or \
             "I'm stuck — try asking differently?"
-        self.history.append({"role": "assistant", "content": reply})
-        return reply
+        return self._finish(reply)

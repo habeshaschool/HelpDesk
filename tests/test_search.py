@@ -390,3 +390,71 @@ def test_system_prompt_sent_first():
     SearchSession().step("hello")
     assert captured["m"][0]["role"] == "system"
     assert "HelpDesk" in captured["m"][0]["content"]
+
+
+def test_reply_with_fabricated_contact_is_replaced():
+    """Model invents a contact number not in any row → the reply
+    is swapped for a deterministic honest one."""
+    _seed()
+    _llm(_call("search_listings", {"kind": "house_rent",
+                                   "area": "bole"}),
+         _say("1. House - $800/mo, contact 703-123-4567"))
+    ss = SearchSession()
+    reply = ss.step("houses in bole")
+    assert "7031234567" not in reply
+    assert "2BR Bole" in reply and "0911" in reply
+
+
+def test_real_contacts_pass_through():
+    """Numbers that DO come from rows are not flagged."""
+    _seed()
+    _llm(_call("search_listings", {"kind": "house_rent",
+                                   "area": "bole"}),
+         _say("2BR Bole — contact 0911"))
+    ss = SearchSession()
+    assert "0911" in ss.step("houses in bole")
+
+
+def test_miss_then_fabrication_gets_areas_reply():
+    """The virginia case: miss → model retries wide → invents
+    listings anyway → user gets the honest areas answer."""
+    _seed()
+    _llm(_call("search_listings", {"area": "virginia"}),
+         _call("search_listings", {}),
+         _say("1. Virginia house, $800/mo, John 703-123-4567"))
+    ss = SearchSession()
+    reply = ss.step("house rent in virginia")
+    assert "703" not in reply
+    assert "Bole" in reply or "CMC" in reply
+
+
+def test_real_long_contact_passes():
+    """A real 10-digit contact quoted by the model is not flagged."""
+    store.insert_listing("house_rent", {
+        "title": "3BR Villa", "area": "Bole", "price": "30k",
+        "contact": "0911223344", "user_id": 1,
+        "created": 5, "expires": 0})
+    _llm(_call("search_listings", {"area": "bole"}),
+         _say("3BR Villa — call 0911223344"))
+    ss = SearchSession()
+    reply = ss.step("houses")
+    assert "0911223344" in reply
+
+
+def test_fabrication_with_no_rows_caught():
+    """No successful search at all → any invented contact fails."""
+    _seed()
+    _llm(_call("search_listings", {"area": "virginia"}),
+         _say("Yes! House in Virginia — call 571-901-2345"))
+    ss = SearchSession()
+    reply = ss.step("house rent in virginia")
+    assert "5719012345" not in reply
+    assert "virginia" in reply.lower()
+
+
+def test_user_own_number_echo_allowed():
+    """Echoing the user's own digits isn't fabrication."""
+    _llm(_say("got it — your number is 0911776655"))
+    ss = SearchSession()
+    reply = ss.step("my phone is 0911776655")
+    assert "0911776655" in reply
