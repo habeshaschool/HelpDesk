@@ -450,3 +450,105 @@ def test_user_own_number_echo_allowed():
     ss = SearchSession()
     reply = ss.step("my phone is 0911776655")
     assert "0911776655" in reply
+
+
+# ---------- places / country scoping ----------
+
+def test_resolve_place_exact_and_alias():
+    assert store.resolve_place("bahir dar") == [
+        {"country": "ET", "region": "Amhara", "city": "Bahir Dar"}]
+    assert store.resolve_place("finfinne")[0]["city"] == \
+        "Addis Ababa"
+    assert store.resolve_place("nowhereland") == []
+
+
+def test_resolve_place_ambiguous():
+    with store._conn() as c:
+        c.execute("INSERT OR IGNORE INTO places VALUES "
+                  "('roble','ET','Oromia','Robe'),"
+                  "('roble','ET','Bale','Robe')")
+    try:
+        hits = store.resolve_place("roble")
+        assert len(hits) == 2
+    finally:
+        with store._conn() as c:
+            c.execute("DELETE FROM places WHERE norm='roble'")
+
+
+def test_insert_defaults_country_and_currency():
+    _seed()
+    row = store.search("house_rent", limit=1)[0]
+    assert row["country"] == "ET"
+    assert row["currency"] == "ETB"
+
+
+def test_search_country_scope_isolates():
+    _seed()
+    store.insert_listing("house_rent", {
+        "title": "US house", "area": "Fairfax", "country": "US",
+        "user_id": 1, "created": 9, "expires": 0})
+    rows = store.search("house_rent", country="ET", limit=100)
+    assert all(r["country"] == "ET" for r in rows)
+    rows = store.search("house_rent", country="US", limit=100)
+    assert [r["title"] for r in rows] == ["US house"]
+
+
+def test_city_filter_sweeps_area_for_legacy_rows():
+    """Old rows stored the city name inside `area` — a city
+    filter must still find them."""
+    _seed()   # 2BR Bole has area=Bole, city=""
+    rows = store.search("house_rent", city="Bole")
+    assert any(r["title"] == "2BR Bole" for r in rows)
+
+
+def test_tool_city_ambiguous_returns_candidates():
+    with store._conn() as c:
+        c.execute("INSERT OR IGNORE INTO places VALUES "
+                  "('roble','ET','Oromia','Robe'),"
+                  "('roble','ET','Bale','Robe')")
+    try:
+        ss = SearchSession()
+        out = ss._run_tool("search_listings", {"city": "roble"})
+        j = json.loads(out)
+        assert "candidates" in j and len(j["candidates"]) == 2
+    finally:
+        with store._conn() as c:
+            c.execute("DELETE FROM places WHERE norm='roble'")
+
+
+def test_tool_area_miss_resolves_to_city():
+    """'bahir dar' in the area arg, row stored under city —
+    resolve_place bridges them."""
+    store.insert_listing("house_rent", {
+        "title": "Lakeside", "city": "Bahir Dar",
+        "region": "Amhara", "country": "ET",
+        "user_id": 1, "created": 9, "expires": 0})
+    ss = SearchSession()
+    out = ss._run_tool("search_listings", {"area": "bahirdar"})
+    j = json.loads(out)
+    assert j["results"][0]["title"] == "Lakeside"
+
+
+def test_currency_gates_price_filter():
+    """A USD row must not answer an ETB-priced query."""
+    _seed()
+    store.insert_listing("house_rent", {
+        "title": "USD house", "area": "Bole", "price": "500",
+        "currency": "USD", "country": "ET",
+        "user_id": 1, "created": 9, "expires": 0})
+    ss = SearchSession()
+    out = ss._run_tool("search_listings",
+                       {"kind": "house_rent", "max_price": 30000})
+    titles = {r["title"] for r in json.loads(out)}
+    assert "USD house" not in titles
+    assert "2BR Bole" in titles
+
+
+# ---------- phone normalization ----------
+
+def test_norm_phone():
+    assert store.norm_phone("0911223344") == "+251911223344"
+    assert store.norm_phone("+251911223344") == "+251911223344"
+    # unparseable stays raw — could be a handle or an email
+    assert store.norm_phone("selam@mail.com") == "selam@mail.com"
+    assert store.norm_phone("") == ""

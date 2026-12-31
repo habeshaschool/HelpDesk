@@ -219,3 +219,33 @@ def test_house_sell_post(user):
     ps.step("yes")
     row = store.listings("house_sell")[0]
     assert row["bedrooms"] == "5" and row["price"] == "8M"
+
+
+def test_post_normalizes_geo_phone_currency(user):
+    """_post() resolves the area to a canonical city, E.164s the
+    contact, and defaults currency to the deployment's."""
+    _llm(json.dumps({"area": "bahir dar", "price": "1000",
+                     "description": "2BR lakeside",
+                     "contact": "0911223344"}),
+         json.dumps({"confirmed": True}))
+    ps = PostSession("house_rent", user)
+    ps.step("2 bed house in bahir dar 1000, call 0911223344")
+    ps.step("yes")
+    row = store.listings("house_rent")[0]
+    assert row["city"] == "Bahir Dar"
+    assert row["region"] == "Amhara" and row["country"] == "ET"
+    assert row["currency"] == "ETB"
+    assert row["contact"] == "+251911223344"
+
+
+def test_post_explicit_currency_kept(user):
+    _llm(json.dumps({"area": "Bole", "price": "500",
+                     "currency": "usd",
+                     "description": "furnished", "contact": "x@y.z"}),
+         json.dumps({"confirmed": True}))
+    ps = PostSession("house_sell", user)
+    ps.step("house in bole for $500, email x@y.z")
+    ps.step("yes")
+    row = store.listings("house_sell")[0]
+    assert row["currency"] == "USD"
+    assert row["contact"] == "x@y.z"     # unparseable stays raw

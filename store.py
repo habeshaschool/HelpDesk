@@ -6,6 +6,11 @@ import time
 
 import config
 
+try:
+    import phonenumbers
+except ImportError:
+    phonenumbers = None     # phone normalization degrades to raw
+
 
 def _conn() -> sqlite3.Connection:
     c = sqlite3.connect(config.DB_PATH)
@@ -18,7 +23,8 @@ def _conn() -> sqlite3.Connection:
 # go. New service = a new entry here + a CREATE TABLE.
 _KIND_CORE = """
     id INTEGER PRIMARY KEY, title TEXT, description TEXT,
-    area TEXT, price TEXT, contact TEXT,
+    area TEXT, city TEXT, region TEXT, country TEXT,
+    price TEXT, currency TEXT, contact TEXT,
     user_id INTEGER, created REAL, expires REAL,
     active INTEGER DEFAULT 1"""
 
@@ -31,6 +37,13 @@ _KIND_EXTRA = {
     "house_rent": ", bedrooms TEXT",
     "house_sell": ", bedrooms TEXT",
 }
+
+
+def _kind_cols(kind: str) -> list[str]:
+    """Column names for a kind, parsed from the schema strings —
+    used for inserts and for diffing old tables that need ALTERs."""
+    return [f.strip().split()[0] for f in
+            (_KIND_CORE + _KIND_EXTRA[kind]).split(",")[1:]]
 
 
 def init() -> None:
@@ -48,6 +61,29 @@ def init() -> None:
         for kind, table in KIND_TABLES.items():
             c.execute(f"CREATE TABLE IF NOT EXISTS {table} "
                       f"({_KIND_CORE}{_KIND_EXTRA[kind]})")
+            # CREATE is a no-op on old dbs — diff the live schema
+            # and ALTER in whatever _KIND_CORE added since
+            have = {r[1] for r in c.execute(
+                f"PRAGMA table_info({table})")}
+            for col in _kind_cols(kind):
+                if col not in have and col != "active":
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN "
+                              f"{col} TEXT")
+            c.execute(f"UPDATE {table} SET country=? "
+                      "WHERE country IS NULL OR country=''",
+                      (config.COUNTRY,))
+            c.execute(f"UPDATE {table} SET currency=? "
+                      "WHERE currency IS NULL OR currency=''",
+                      (config.CURRENCY,))
+        # same city name in two regions = real ambiguity — the
+        # unique key must include region or the dup is swallowed
+        old = c.execute("SELECT sql FROM sqlite_master WHERE "
+                        "name='places'").fetchone()
+        if old and "UNIQUE(norm, country, city)" in (old["sql"] or ""):
+            c.execute("DROP TABLE places")
+        c.execute("""CREATE TABLE IF NOT EXISTS places (
+            norm TEXT, country TEXT, region TEXT, city TEXT,
+            UNIQUE(norm, country, region, city))""")
         c.execute("""CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY, value TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS tg_links (
@@ -55,7 +91,119 @@ def init() -> None:
             created REAL)""")
         for dead in ("car_rent", "car_sell"):   # dropped kinds
             c.execute(f"DROP TABLE IF EXISTS {dead}")
+    _seed_places()
     ensure_super()
+
+
+# ---------- places (the geo truth table) ----------
+
+def _norm(s: str) -> str:
+    return (s or "").lower().replace(" ", "").replace("-", "")
+
+
+# (region, city, [aka…]) — Ethiopia only; a launched country gets
+# its own seed. Sub-cities of Addis count as cities for matching.
+_PLACES_ET = [
+    ("Addis Ababa", "Addis Ababa", ["addis abeba", "finfinne"]),
+    ("Addis Ababa", "Bole", ["bole medhanealem"]),
+    ("Addis Ababa", "Kirkos", []),
+    ("Addis Ababa", "Yeka", []),
+    ("Addis Ababa", "Arada", ["piassa", "piazza"]),
+    ("Addis Ababa", "Lideta", []),
+    ("Addis Ababa", "Kolfe Keranio", ["kolfe"]),
+    ("Addis Ababa", "Nifas Silk-Lafto", ["nifas silk"]),
+    ("Addis Ababa", "Akaki Kaliti", ["akaki"]),
+    ("Addis Ababa", "Addis Ketema", ["merkato"]),
+    ("Addis Ababa", "Gulele", []),
+    ("Addis Ababa", "Lemi Kura", ["cmc", "ayat", "summit"]),
+    ("Dire Dawa", "Dire Dawa", ["diredawa"]),
+    ("Oromia", "Adama", ["nazret", "nazareth"]),
+    ("Oromia", "Bishoftu", ["debre zeit", "debrezeit"]),
+    ("Oromia", "Jimma", []),
+    ("Oromia", "Nekemte", ["nekempte"]),
+    ("Oromia", "Shashamane", ["shashemene"]),
+    ("Oromia", "Ambo", []),
+    ("Oromia", "Asella", ["asela"]),
+    ("Oromia", "Bale Robe", ["robe"]),
+    ("Oromia", "Goba", []),
+    ("Oromia", "Mojo", []),
+    ("Oromia", "Sebeta", []),
+    ("Oromia", "Burayu", []),
+    ("Oromia", "Sululta", []),
+    ("Oromia", "Holeta", ["holetta"]),
+    ("Oromia", "Fiche", ["fitche"]),
+    ("Oromia", "Metehara", ["matahara"]),
+    ("Oromia", "Batu", ["ziway", "zeway"]),
+    ("Oromia", "Dukem", []),
+    ("Amhara", "Bahir Dar", ["bahirdar", "bahrdar", "bahar dar"]),
+    ("Amhara", "Gondar", ["gonder"]),
+    ("Amhara", "Dessie", ["desie"]),
+    ("Amhara", "Kombolcha", []),
+    ("Amhara", "Debre Birhan", []),
+    ("Amhara", "Debre Markos", ["debremarkos"]),
+    ("Amhara", "Debre Tabor", []),
+    ("Amhara", "Woldia", ["weldiya"]),
+    ("Amhara", "Injibara", []),
+    ("Amhara", "Finote Selam", []),
+    ("Amhara", "Lalibela", []),
+    ("Amhara", "Metema", ["metemma"]),
+    ("Tigray", "Mekelle", ["mekele", "mek'ele"]),
+    ("Tigray", "Adigrat", []),
+    ("Tigray", "Axum", ["aksum"]),
+    ("Tigray", "Shire", ["shire endaselassie", "indasilase"]),
+    ("Tigray", "Alamata", []),
+    ("Tigray", "Humera", ["humer"]),
+    ("Sidama", "Hawassa", ["awassa", "hawasa"]),
+    ("Sidama", "Yirgalem", []),
+    ("South Ethiopia", "Arba Minch", ["arbaminch"]),
+    ("South Ethiopia", "Dilla", []),
+    ("South Ethiopia", "Sodo", ["wolaita sodo", "soddo"]),
+    ("South Ethiopia", "Jinka", []),
+    ("South Ethiopia", "Konso", []),
+    ("South Ethiopia", "Werabe", []),
+    ("Central Ethiopia", "Hosaena", ["hosaina", "hossana"]),
+    ("Central Ethiopia", "Butajira", []),
+    ("Central Ethiopia", "Wolkite", ["welkite"]),
+    ("Central Ethiopia", "Durame", []),
+    ("South West Ethiopia", "Mizan Teferi", ["mizan"]),
+    ("South West Ethiopia", "Tepi", []),
+    ("South West Ethiopia", "Bonga", []),
+    ("Somali", "Jijiga", ["jigjiga"]),
+    ("Afar", "Semera", []),
+    ("Afar", "Asaita", ["assayta", "asayta"]),
+    ("Afar", "Logiya", ["logia"]),
+    ("Afar", "Dubti", []),
+    ("Benishangul-Gumuz", "Asosa", ["assosa"]),
+    ("Gambela", "Gambela", ["gambella"]),
+    ("Harari", "Harar", ["harer"]),
+]
+
+
+def _seed_places() -> None:
+    """Idempotent — alternates are extra rows pointing at the same
+    canonical city, so 'finfinne' resolves to Addis Ababa."""
+    if config.COUNTRY != "ET":
+        return                       # only ET seeded for now
+    with _conn() as c:
+        for region, city, aka in _PLACES_ET:
+            names = [city] + list(aka)
+            for n in names:
+                c.execute("INSERT OR IGNORE INTO places "
+                          "VALUES (?,?,?,?)",
+                          (_norm(n), "ET", region, city))
+
+
+def resolve_place(name: str) -> list[dict]:
+    """Name → [(country, region, city)] from the truth table.
+    [] = unknown, 1 = resolved, >1 = ambiguous (ask which)."""
+    n = _norm(name)
+    if not n:
+        return []
+    with _conn() as c:
+        rows = c.execute(
+            "SELECT DISTINCT country, region, city FROM places "
+            "WHERE norm=?", (n,)).fetchall()
+    return [dict(r) for r in rows]
 
 
 # ---------- users / sessions ----------
@@ -169,12 +317,13 @@ def ensure_super() -> None:
 
 
 def live_counts() -> dict:
-    """Active unexpired rows per kind — admin dashboard."""
+    """Active unexpired rows per kind, this country — admin dash."""
     now = time.time()
     with _conn() as c:
         return {k: c.execute(
-            f"SELECT COUNT(*) n FROM {t} WHERE active=1 "
-            "AND (expires=0 OR expires>?)", (now,)).fetchone()["n"]
+            f"SELECT COUNT(*) n FROM {t} WHERE active=1 AND "
+            "(country=? OR country='') AND (expires=0 OR expires>?)",
+            (config.COUNTRY, now)).fetchone()["n"]
             for k, t in KIND_TABLES.items()}
 
 
@@ -239,9 +388,14 @@ def insert_listing(kind: str, fields: dict) -> int:
     never user input. Returns the new row id."""
     if kind not in KIND_TABLES:
         raise ValueError(f"unknown listing kind: {kind}")
-    cols = [f.strip().split()[0] for f in
-            (_KIND_CORE + _KIND_EXTRA[kind]).split(",")[1:]]
-    cols = [c for c in cols if c != "active"]   # DEFAULT 1 handles it
+    cols = [c for c in _kind_cols(kind)
+            if c != "active"]        # DEFAULT 1 handles it
+    # every row belongs to a country and currency — default to
+    # this deployment's scope when the caller didn't set them
+    fields = {**fields,
+              "country": fields.get("country") or config.COUNTRY,
+              "currency": fields.get("currency") or
+              config.CURRENCY}
     vals = [fields.get(col, "") for col in cols]
     with _conn() as c:
         cur = c.execute(
@@ -251,10 +405,30 @@ def insert_listing(kind: str, fields: dict) -> int:
         return cur.lastrowid
 
 
+def norm_phone(raw: str, region: str = "") -> str:
+    """Phone → E.164 when it parses ('0911223344'+ET →
+    '+251911223344'). Anything unparseable — a telegram handle,
+    an email, a foreign number — passes through untouched;
+    posting shouldn't fail on a weird contact."""
+    s = (raw or "").strip()
+    if not s or phonenumbers is None:
+        return s
+    try:
+        n = phonenumbers.parse(s, region or config.COUNTRY)
+        if phonenumbers.is_valid_number(n):
+            return phonenumbers.format_number(
+                n, phonenumbers.PhoneNumberFormat.E164)
+    except phonenumbers.NumberParseException:
+        pass
+    return s
+
+
 def search(kind: str, area: str = "", bedrooms: str = "",
-           limit: int = 10) -> list[dict]:
+           limit: int = 10, city: str = "", region: str = "",
+           country: str = "") -> list[dict]:
     """Public search — active, unexpired rows only, newest first.
-    Filters are substring matches against our own column names."""
+    Filters are substring matches against our own column names.
+    `city` also sweeps `area` — legacy rows stored the city there."""
     if kind not in KIND_TABLES:
         raise ValueError(f"unknown listing kind: {kind}")
     q = (f"SELECT * FROM {KIND_TABLES[kind]} WHERE active=1 "
@@ -262,11 +436,16 @@ def search(kind: str, area: str = "", bedrooms: str = "",
     args: list = [time.time()]
     # spaces mean nothing in place names — "bahir dar" must match
     # a row stored as "bahridar" (and vice versa)
-    for col, val in (("area", area), ("bedrooms", bedrooms),):
+    strip = "REPLACE(REPLACE(LOWER({c}),' ',''),'-','')"
+    for col, val in (("area", area), ("bedrooms", bedrooms),
+                     ("region", region), ("country", country)):
         if val and col in _KIND_CORE + _KIND_EXTRA[kind]:
-            q += (f" AND REPLACE(LOWER({col}),' ','') "
-                  "LIKE ?")
-            args.append(f"%{val.lower().replace(' ', '')}%")
+            q += f" AND {strip.format(c=col)} LIKE ?"
+            args.append(f"%{_norm(val)}%")
+    if city:
+        q += (f" AND ({strip.format(c='city')} LIKE ? OR "
+              f"{strip.format(c='area')} LIKE ?)")
+        args += [f"%{_norm(city)}%"] * 2
     args.append(limit)
     with _conn() as c:
         return [dict(r) for r in c.execute(

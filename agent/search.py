@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import config
 import store
 from agent import llm
 from agent.prompts import AGENT_SYSTEM, KIND_LABEL, TOOLS
@@ -71,7 +72,8 @@ def _num(v) -> float | None:
 
 def _rows(rows: list[dict]) -> list[dict]:
     """Compact view of a row for the model — no internals."""
-    keep = ("title", "description", "area", "price", "contact",
+    keep = ("title", "description", "area", "city", "region",
+            "country", "price", "currency", "contact",
             "bedrooms")
     return [{k: r[k] for k in keep if r.get(k)} for r in rows]
 
@@ -98,7 +100,8 @@ class SearchSession:
                 list(store.KIND_TABLES)
             out = {}
             for k in kinds:
-                rows = store.search(k, limit=10000)
+                rows = store.search(k, country=config.COUNTRY,
+                                    limit=10000)
                 if rows:
                     out[KIND_LABEL[k]] = len(rows)
             self.last_results = []
@@ -115,13 +118,36 @@ class SearchSession:
             lo, hi = _num(args.get("min_price")), \
                      _num(args.get("max_price"))
 
-            def query(area: str, cap: int) -> list[dict]:
+            def candidates(cands: list[dict]) -> str:
+                return json.dumps(
+                    {"note": "ambiguous place — ask the user "
+                             "which one, don't guess",
+                     "candidates": [
+                         f"{c['city']}, {c['region']}, "
+                         f"{c['country']}" for c in cands]})
+
+            # an explicit city resolves against the truth table:
+            # >1 = ambiguous (ask), 1 = canonical, 0 = literal
+            city = str(args.get("city") or "")
+            if city:
+                cands = store.resolve_place(city)
+                if len(cands) > 1:
+                    return candidates(cands)
+                if cands:
+                    city = cands[0]["city"]
+            country = str(args.get("country")
+                          or config.COUNTRY)
+            qcur = str(args.get("currency")
+                       or config.CURRENCY).upper()
+
+            def query(area: str, cap: int,
+                      town: str = "") -> list[dict]:
                 rows = []
                 for k in kinds:
                     rows += store.search(
-                        k, area=area,
+                        k, area=area, city=town or city,
                         bedrooms=str(args.get("bedrooms") or ""),
-                        limit=cap)
+                        country=country, limit=cap)
                 rows.sort(key=lambda r: r.get("created") or 0,
                           reverse=True)
                 return rows
@@ -129,6 +155,10 @@ class SearchSession:
             def price_ok(r: dict) -> bool:
                 if lo is None and hi is None:
                     return True
+                # never compare across currencies — a row priced
+                # in another currency drops out of a priced query
+                if (r.get("currency") or qcur).upper() != qcur:
+                    return False
                 n = _price_num(r.get("price") or "")
                 if n is None:
                     return False   # can't compare what isn't a number
@@ -144,15 +174,17 @@ class SearchSession:
                     if price_ok(r)][:lim]
             self.last_results = rows
             self.filters = {f: args.get(f) for f in
-                            ("kind", "area", "bedrooms",
-                             "min_price", "max_price")
+                            ("kind", "area", "city", "country",
+                             "bedrooms", "min_price", "max_price",
+                             "currency")
                             if args.get(f)}
             if not rows and args.get("area"):
                 # misspelt variant of a real area? fuzzy-match the
                 # request against the distinct areas we store
                 norm = {r["area"].lower().replace(" ", ""):
                         r["area"] for k in kinds
-                        for r in store.search(k, limit=10000)
+                        for r in store.search(
+                            k, country=country, limit=10000)
                         if r.get("area")}
                 close = difflib.get_close_matches(
                     str(args["area"]).lower().replace(" ", ""),
@@ -166,10 +198,29 @@ class SearchSession:
                             {"note": f"'{args['area']}' matched "
                                      f"area '{norm[close[0]]}'",
                              "results": _rows(rows)})
+            if not rows and args.get("area"):
+                # real place name we just don't have listings in?
+                # check the truth table — maybe it's a city
+                cands = store.resolve_place(str(args["area"]))
+                if len(cands) > 1:
+                    return candidates(cands)
+                if cands:
+                    rows = [r for r in
+                            query("", wide,
+                                  town=cands[0]["city"])
+                            if price_ok(r)][:lim]
+                    if rows:
+                        self.last_results = rows
+                        return json.dumps(
+                            {"note": f"'{args['area']}' matched "
+                                     f"city '{cands[0]['city']}, "
+                                     f"{cands[0]['region']}'",
+                             "results": _rows(rows)})
             if not rows:
                 areas = sorted({r.get("area") for k in kinds
                                 for r in store.search(
-                                    k, limit=10000)
+                                    k, country=country,
+                                    limit=10000)
                                 if r.get("area")})
                 self._missed = str(args.get("area") or "")
                 self._areas = areas

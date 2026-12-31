@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import config
 import store
 from agent import llm
 from agent.prompts import (ASK, KIND_LABEL, OPTIONAL, POST_SCHEMA,
@@ -135,6 +136,20 @@ class PostSession:
         return reply
 
     def _post(self) -> str:
+        # geo: one canonical hit from the truth table wins;
+        # ambiguous or unknown places store as typed
+        for key in ("city", "area"):
+            hits = store.resolve_place(self.fields.get(key, ""))
+            if len(hits) == 1:
+                self.fields.update(hits[0])
+                break
+        self.fields["country"] = self.fields.get("country") or \
+            config.COUNTRY
+        cur = (self.fields.get("currency") or "").upper()
+        self.fields["currency"] = cur if re.fullmatch(
+            r"[A-Z]{3}", cur) else config.CURRENCY
+        self.fields["contact"] = store.norm_phone(
+            self.fields.get("contact") or "")
         self.fields.update(user_id=self.user["id"],
                            created=time.time(),
                            expires=time.time() + _ttl_seconds(),
