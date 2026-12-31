@@ -17,6 +17,8 @@ Rules:
 - A field's value goes in only if the user provided it this
   conversation; otherwise null. "bedrooms" may be a number or
   words.
+- The user may write in Amharic — translate fields to English
+  (ባህር ዳር -> "bahir dar"); never invent translations.
 - "area" = neighbourhood or sub-city; "city" = the town itself —
   fill both when the user gives both ("bole, addis ababa").
 - "currency": 3-letter ISO code (ETB, USD…) only if the user
@@ -73,6 +75,8 @@ You have tools — call them, don't describe them:
   or everything).
 
 Rules:
+- Users may write in Amharic — extract tool args in English
+  (place names too) and reply in the user's language.
 - Unclear whether they want to rent or buy? Ask ONE clarifying
   question instead of calling a tool.
 - "for rent" = house_rent; "for sale"/"to buy" = house_sell.

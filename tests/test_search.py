@@ -552,3 +552,173 @@ def test_norm_phone():
     # unparseable stays raw — could be a handle or an email
     assert store.norm_phone("selam@mail.com") == "selam@mail.com"
     assert store.norm_phone("") == ""
+
+
+# ---------- amharic input ----------
+
+def test_resolve_place_amharic():
+    assert store.resolve_place("ባህር ዳር") == [
+        {"country": "ET", "region": "Amhara", "city": "Bahir Dar"}]
+    assert store.resolve_place("አዲስ አበባ")[0]["city"] == \
+        "Addis Ababa"
+    assert store.resolve_place("ቦሌ")[0]["city"] == "Bole"
+    assert store.resolve_place("ሞባይል") == []   # amharic ≠ listing
+
+
+def test_norm_amharic_passthrough():
+    assert store._norm("ባህር ዳር") == "ባህርዳር"
+    assert store._norm("ለሚ-ኩራ") == "ለሚኩራ"
+
+
+def test_tool_city_arg_amharic_resolves():
+    """city='ባህር ዳር' resolves through the seed like English."""
+    store.insert_listing("house_rent", {
+        "title": "Lake view", "city": "Bahir Dar", "region": "Amhara",
+        "country": "ET", "user_id": 1, "created": 9, "expires": 0})
+    ss = SearchSession()
+    j = json.loads(ss._run_tool("search_listings",
+                                {"city": "ባህር ዳር"}))
+    rows = j if isinstance(j, list) else j["results"]
+    assert rows[0]["title"] == "Lake view"
+
+
+# ---------- deterministic amharic replies ----------
+
+def test_amharic_reply_ignores_model_prose():
+    """Amharic input → deterministic reply, never the 8B's
+    Amharic generation (it's unreliable)."""
+    store.insert_listing("house_rent", {
+        "title": "Sunny flat", "area": "Bole", "city": "Bole",
+        "price": "25000 ETB", "contact": "+251911223344",
+        "country": "ET", "user_id": 1, "created": 9,
+        "expires": 0})
+    _llm(_call("search_listings", {"area": "ቦሌ"}),
+         _say("ሰላም ሰላም ሰላም gibberish"))
+    r = SearchSession().step("ቦሌ ላይ ቤት አለ?")
+    assert r.startswith("ይሄን አገኘሁ:")
+    assert "Sunny flat" in r and "+251911223344" in r
+    assert "ሰላም" not in r
+
+
+def test_amharic_miss_lists_areas():
+    from agent.search import _AM
+    store.insert_listing("house_rent", {
+        "title": "x", "area": "CMC", "price": "1",
+        "contact": "c", "country": "ET", "user_id": 1,
+        "created": 9, "expires": 0})
+    _llm(_call("search_listings", {"area": "ጃርሶ"}), _say("x"))
+    r = SearchSession().step("ቤት አለ?")
+    assert r == _AM["miss"].format(place="ጃርሶ", areas="CMC")
+
+
+def test_amharic_no_tool_turn_gets_clarify():
+    """Model answers in prose with no tool call → generic
+    Amharic guidance, not its prose."""
+    from agent.search import _AM
+    _llm(_say("some answer"))
+    r = SearchSession().step("ሰላም")
+    assert r == _AM["clarify"]
+
+
+def test_amharic_glitch_message():
+    from agent.search import _AM
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    llm.chat_full = boom
+    r = SearchSession().step("ቤት")
+    assert r == _AM["glitch"]
+
+
+def test_english_reply_still_model_driven():
+    store.insert_listing("house_rent", {
+        "title": "Sunny flat", "area": "Bole", "price": "1",
+        "contact": "+251911223344", "country": "ET",
+        "user_id": 1, "created": 9, "expires": 0})
+    _llm(_call("search_listings", {"area": "Bole"}),
+         _say("Found one nice place!"))
+    r = SearchSession().step("houses in bole?")
+    assert r == "Found one nice place!"
+
+
+def test_english_query_amharic_reply_falls_back():
+    """Model answering an English question in Ethiopic script is
+    a language violation → deterministic English fallback."""
+    store.insert_listing("house_rent", {
+        "title": "Sunny flat", "area": "Bole", "price": "25k",
+        "contact": "+251911223344", "country": "ET",
+        "user_id": 1, "created": 9, "expires": 0})
+    _llm(_call("search_listings", {"area": "Bole"}),
+         _say("እንዴት ነው እስክርክር ቤት"))
+    r = SearchSession().step("houses in bole?")
+    assert r.startswith("Here's what's actually listed")
+    assert "Sunny flat" in r
+
+
+def test_resolve_place_partial_name():
+    """Truncated place names resolve via prefix containment —
+    the 8B drops words from Amharic names ('ባህር' for
+    'ባህር ዳር')."""
+    assert store.resolve_place("ባህር")[0]["city"] == "Bahir Dar"
+    assert store.resolve_place("bahir")[0]["city"] == "Bahir Dar"
+    # genuinely ambiguous prefix → candidates, not a guess
+    cands = store.resolve_place("addis")
+    cities = {c["city"] for c in cands}
+    assert "Addis Ababa" in cities and len(cands) >= 1
+    # too-short prefix stays unknown — no false positives
+    assert store.resolve_place("ba") == []
+
+
+def test_city_query_sweeps_region():
+    """'Addis Ababa' must match rows posted in its sub-cities —
+    their `city` is Bole/CMC, `region` is Addis Ababa."""
+    for sub in ("Bole", "CMC"):
+        store.insert_listing("house_rent", {
+            "title": f"{sub} flat", "area": sub, "city": sub,
+            "region": "Addis Ababa", "price": "1", "contact": "c",
+            "country": "ET", "user_id": 1, "created": 9,
+            "expires": 0})
+    rows = store.search("house_rent", city="Addis Ababa",
+                        country="ET", limit=100)
+    assert {r["city"] for r in rows} == {"Bole", "CMC"}
+    # a sub-city query must NOT pull the whole region
+    assert {r["city"] for r in store.search(
+        "house_rent", city="Bole", country="ET",
+        limit=100)} == {"Bole"}
+
+
+def test_zero_price_bounds_mean_unbounded():
+    """The model writes max_price=0 for 'no ceiling' — must not
+    filter out every row."""
+    store.insert_listing("house_rent", {
+        "title": "x", "area": "Bole", "price": "35000 ETB",
+        "contact": "c", "country": "ET", "user_id": 1,
+        "created": 9, "expires": 0})
+    ss = SearchSession()
+    out = json.loads(ss._run_tool("search_listings", {
+        "area": "Bole", "min_price": 0, "max_price": 0}))
+    assert out[0]["title"] == "x" and ss._event == "results"
+
+
+def test_norm_ethiopic_homophones():
+    """Archaic/alternate letters canonicalize — ሐዋሳ, ሀዋሳ, አዋሳ
+    are the same word to the truth table."""
+    for spell in ("ሐዋሳ", "ሀዋሳ", "አዋሳ"):
+        assert store.resolve_place(spell)[0]["city"] == "Hawassa"
+    assert store.resolve_place("መቐለ")[0]["city"] == "Mekelle"
+    assert store.resolve_place("ዐዲስ አበባ")[0]["city"] == \
+        "Addis Ababa"
+
+
+def test_english_reply_quoting_amharic_title_ok():
+    """An English reply that QUOTES an Amharic title is fine —
+    only mostly-Ethiopic replies get downgraded."""
+    store.insert_listing("house_rent", {
+        "title": "2 መኝታ አፓርታማ", "area": "Bole", "price": "35k",
+        "contact": "+251911223344", "country": "ET",
+        "user_id": 1, "created": 9, "expires": 0})
+    prose = ('Nice find: "2 መኝታ አፓርታማ" in Bole for 35k, '
+             'call +251911223344')
+    _llm(_call("search_listings", {"area": "Bole"}),
+         _say(prose))
+    r = SearchSession().step("houses in bole?")
+    assert r == prose

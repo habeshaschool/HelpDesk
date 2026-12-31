@@ -19,6 +19,36 @@ from agent.prompts import AGENT_SYSTEM, KIND_LABEL, TOOLS
 _MAX_ROUNDS = 3      # tool-call rounds per user message
 _MAX_ROWS = 20
 
+# Amharic gets deterministic replies, not model prose — the 8B's
+# Amharic generation is unreliable, so its job stops at tool calls
+_AM = {
+    "found": "ይሄን አገኘሁ:",
+    "miss": "በ{place} አላገኘሁም — ግን በ : {areas}። አለልዎት።",
+    "which": "የትኛው ነው — {cands}?",
+    "clarify": "ይቅርታ — ሌላ መንገድ ሞክር? ለምሳሌ "
+               "'2 መኝታ ቤት በቦሌ'",
+    "empty": "ምንም አልተገኘም።",
+    "glitch": "ችግር አጋጥሞኛል — እንደገና ሞክር?",
+    "none_yet": "እስካሁን ምንም የለም",
+    "kind_rent": "የሚከራይ ቤት",
+    "kind_sell": "የሚሸጥ ቤት",
+}
+_AM_KIND = {"house_rent": _AM["kind_rent"],
+            "house_sell": _AM["kind_sell"]}
+
+
+def _amharic(text: str) -> bool:
+    return bool(re.search(r"[ሀ-፟]", text or ""))
+
+
+def _mostly_amharic(text: str) -> bool:
+    """Reply written mostly in Ethiopic — a wrong-language answer
+    to an English question. A reply merely QUOTING an Amharic
+    title (mostly latin) is fine and passes through."""
+    am = len(re.findall(r"[ሀ-፟]", text or ""))
+    en = len(re.findall(r"[a-zA-Z]", text or ""))
+    return am > en
+
 
 def _embedded_calls(content: str) -> list[tuple[str, dict]]:
     """Model wrote tool calls as JSON text → [(name, args)].
@@ -86,12 +116,18 @@ class SearchSession:
         self.last_results: list[dict] = []
         self._missed = ""          # area that matched nothing
         self._areas: list = []     # areas that do have listings
+        self._lang = "en"          # reply language, per message
+        self._event = None         # what the tools did this turn
+        self._cands: list = []     # ambiguous-place candidates
+        self._catalogue: dict = {} # browse_catalogue counts
         self.history: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM}]
 
     # ---------- tools (llama calls, code executes) ----------
 
     def _run_tool(self, name: str, args: dict) -> str:
+        print(f"[tool] {name} " +
+              json.dumps(args, ensure_ascii=True), flush=True)
         if name == "browse_catalogue":
             g = args.get("group")
             kinds = [k for k in store.KIND_TABLES
@@ -99,12 +135,15 @@ class SearchSession:
                 if g in ("rent", "sell") else \
                 list(store.KIND_TABLES)
             out = {}
+            self._catalogue = {}
             for k in kinds:
                 rows = store.search(k, country=config.COUNTRY,
                                     limit=10000)
                 if rows:
                     out[KIND_LABEL[k]] = len(rows)
+                    self._catalogue[k] = len(rows)
             self.last_results = []
+            self._event = "catalog"
             return json.dumps(out or {"note": "no listings yet"})
 
         if name == "search_listings":
@@ -117,14 +156,21 @@ class SearchSession:
                 lim = 10        # model passed junk like "omit"
             lo, hi = _num(args.get("min_price")), \
                      _num(args.get("max_price"))
+            # the model writes 0 for "no bound" — never a real
+            # constraint; treat non-positive as unbounded
+            if lo is not None and lo <= 0:
+                lo = None
+            if hi is not None and hi <= 0:
+                hi = None
 
             def candidates(cands: list[dict]) -> str:
+                self._event = "cands"
+                self._cands = [f"{c['city']}, {c['region']}, "
+                               f"{c['country']}" for c in cands]
                 return json.dumps(
                     {"note": "ambiguous place — ask the user "
                              "which one, don't guess",
-                     "candidates": [
-                         f"{c['city']}, {c['region']}, "
-                         f"{c['country']}" for c in cands]})
+                     "candidates": self._cands})
 
             # an explicit city resolves against the truth table:
             # >1 = ambiguous (ask), 1 = canonical, 0 = literal
@@ -194,6 +240,7 @@ class SearchSession:
                             if price_ok(r)][:lim]
                     if rows:
                         self.last_results = rows
+                        self._event = "results"
                         return json.dumps(
                             {"note": f"'{args['area']}' matched "
                                      f"area '{norm[close[0]]}'",
@@ -211,6 +258,7 @@ class SearchSession:
                             if price_ok(r)][:lim]
                     if rows:
                         self.last_results = rows
+                        self._event = "results"
                         return json.dumps(
                             {"note": f"'{args['area']}' matched "
                                      f"city '{cands[0]['city']}, "
@@ -224,17 +272,30 @@ class SearchSession:
                                 if r.get("area")})
                 self._missed = str(args.get("area") or "")
                 self._areas = areas
+                self._event = "miss"
                 return json.dumps(
                     {"note": f"no listings in '{self._missed or
                               'that area'}' — listings exist ONLY "
                              "in the areas listed below; say that "
                              "plainly and offer to show them",
                      "available_areas": areas})
+            self._event = "results"
             return json.dumps(_rows(rows))
 
         return json.dumps({"error": f"unknown tool {name}"})
 
     # ---------- honesty ----------
+
+    @staticmethod
+    def _nums(s: str) -> set[str]:
+        """Phone-style numbers in a string, separators normalized
+        away: '+251 911-223344' → '251911223344'. Commas are
+        pre-stripped (they delimit numbers), but letters/prose
+        always break a run — '35k, call +2519...' can never
+        merge into a fake mega-number."""
+        s = (s or "").replace(",", "")
+        return {re.sub(r"\D", "", m) for m in
+                re.findall(r"[+\d][\d\s().\-]*\d", s)}
 
     def _real_reply(self, reply: str) -> bool:
         """Every phone-length number the model says must come from
@@ -242,14 +303,14 @@ class SearchSession:
         (echoing their number is fine). The 8B sometimes invents
         whole listings, contacts included. Short numbers (years,
         prices) pass under the 7-digit bar."""
-        digits = lambda s: re.findall(r"\d{7,}",
-                                      re.sub(r"[^\d]", "", s))
         src = [str(v) for r in self.last_results
                for v in r.values()]
         src += [m.get("content") or "" for m in self.history
                 if m.get("role") == "user"]
-        known = {n for s in src for n in digits(s)}
-        return all(n in known for n in digits(reply))
+        known = {n for s in src for n in self._nums(s)
+                 if len(n) >= 7}
+        return all(len(n) < 7 or n in known
+                   for n in self._nums(reply))
 
     def _fallback_reply(self) -> str:
         """Deterministic answer when the model fabricated data —
@@ -268,9 +329,37 @@ class SearchSession:
                 "\n".join(lines)
         return "Nothing matched that search."
 
+    def _am_reply(self) -> str:
+        """Deterministic Amharic reply from this turn's tool
+        outcome — the model's own prose is never shown."""
+        if self._event == "cands" and self._cands:
+            return _AM["which"].format(
+                cands=" ወይስ ".join(self._cands))
+        if self._event == "miss":
+            areas = ", ".join(self._areas) or _AM["none_yet"]
+            return _AM["miss"].format(
+                place=self._missed or "እዚያ", areas=areas)
+        if self._event == "catalog":
+            if not self._catalogue:
+                return _AM["empty"]
+            lines = [f"- {_AM_KIND.get(k, k)}: {n}"
+                     for k, n in self._catalogue.items()]
+            return "\n".join(lines)
+        if self._event == "results" and self.last_results:
+            lines = [f"- {r.get('title') or 'ቤት'} — "
+                     f"{r.get('area') or r.get('city') or '-'}, "
+                     f"{r.get('price') or '-'}, "
+                     f"ስልክ {r.get('contact') or '-'}"
+                     for r in self.last_results[:10]]
+            return _AM["found"] + "\n" + "\n".join(lines)
+        return _AM["clarify"]
+
     def _finish(self, reply: str) -> str:
-        reply = reply if self._real_reply(reply) \
-            else self._fallback_reply()
+        if self._lang == "am":
+            reply = self._am_reply()
+        elif _mostly_amharic(reply) or not self._real_reply(reply):
+            # wrong-language or fabricated prose → deterministic
+            reply = self._fallback_reply()
         self.history.append({"role": "assistant",
                              "content": reply})
         return reply
@@ -280,10 +369,15 @@ class SearchSession:
     def step(self, text: str) -> str:
         self.history.append({"role": "user", "content": text})
         self._missed, self._areas = "", []
+        self._event, self._cands, self._catalogue = None, [], {}
+        self._lang = "am" if _amharic(text) else "en"
         try:
             return self._loop()
         except Exception:
-            return "Something glitched on my side — try that again?"
+            import traceback
+            traceback.print_exc()
+            return _AM["glitch"] if self._lang == "am" else \
+                "Something glitched on my side — try that again?"
 
     def _loop(self) -> str:
         for _ in range(_MAX_ROUNDS):

@@ -97,85 +97,135 @@ def init() -> None:
 
 # ---------- places (the geo truth table) ----------
 
+# Amharic homophones — archaic/alternate letters people mix
+# freely: ሐ/ኀ→ሀ, ሠ→ሰ, ጸ→ፀ, ቐ→ቀ, ጐ→ጎ, ኣ/ዐ/ዓ→አ
+_ETH_EQUIV = str.maketrans("ሐኀሠጸቐጐኣዐዓ",
+                           "ሀሀሰፀቀጎአአአ")
+
+
 def _norm(s: str) -> str:
-    return (s or "").lower().replace(" ", "").replace("-", "")
+    return (s or "").translate(_ETH_EQUIV).lower() \
+        .replace(" ", "").replace("-", "")
 
 
 # (region, city, [aka…]) — Ethiopia only; a launched country gets
 # its own seed. Sub-cities of Addis count as cities for matching.
 _PLACES_ET = [
-    ("Addis Ababa", "Addis Ababa", ["addis abeba", "finfinne"]),
-    ("Addis Ababa", "Bole", ["bole medhanealem"]),
-    ("Addis Ababa", "Kirkos", []),
-    ("Addis Ababa", "Yeka", []),
-    ("Addis Ababa", "Arada", ["piassa", "piazza"]),
-    ("Addis Ababa", "Lideta", []),
-    ("Addis Ababa", "Kolfe Keranio", ["kolfe"]),
-    ("Addis Ababa", "Nifas Silk-Lafto", ["nifas silk"]),
-    ("Addis Ababa", "Akaki Kaliti", ["akaki"]),
-    ("Addis Ababa", "Addis Ketema", ["merkato"]),
-    ("Addis Ababa", "Gulele", []),
-    ("Addis Ababa", "Lemi Kura", ["cmc", "ayat", "summit"]),
-    ("Dire Dawa", "Dire Dawa", ["diredawa"]),
-    ("Oromia", "Adama", ["nazret", "nazareth"]),
-    ("Oromia", "Bishoftu", ["debre zeit", "debrezeit"]),
-    ("Oromia", "Jimma", []),
-    ("Oromia", "Nekemte", ["nekempte"]),
-    ("Oromia", "Shashamane", ["shashemene"]),
-    ("Oromia", "Ambo", []),
-    ("Oromia", "Asella", ["asela"]),
-    ("Oromia", "Bale Robe", ["robe"]),
-    ("Oromia", "Goba", []),
-    ("Oromia", "Mojo", []),
-    ("Oromia", "Sebeta", []),
-    ("Oromia", "Burayu", []),
-    ("Oromia", "Sululta", []),
-    ("Oromia", "Holeta", ["holetta"]),
-    ("Oromia", "Fiche", ["fitche"]),
-    ("Oromia", "Metehara", ["matahara"]),
-    ("Oromia", "Batu", ["ziway", "zeway"]),
-    ("Oromia", "Dukem", []),
-    ("Amhara", "Bahir Dar", ["bahirdar", "bahrdar", "bahar dar"]),
-    ("Amhara", "Gondar", ["gonder"]),
-    ("Amhara", "Dessie", ["desie"]),
-    ("Amhara", "Kombolcha", []),
-    ("Amhara", "Debre Birhan", []),
-    ("Amhara", "Debre Markos", ["debremarkos"]),
-    ("Amhara", "Debre Tabor", []),
-    ("Amhara", "Woldia", ["weldiya"]),
-    ("Amhara", "Injibara", []),
-    ("Amhara", "Finote Selam", []),
-    ("Amhara", "Lalibela", []),
-    ("Amhara", "Metema", ["metemma"]),
-    ("Tigray", "Mekelle", ["mekele", "mek'ele"]),
-    ("Tigray", "Adigrat", []),
-    ("Tigray", "Axum", ["aksum"]),
-    ("Tigray", "Shire", ["shire endaselassie", "indasilase"]),
-    ("Tigray", "Alamata", []),
-    ("Tigray", "Humera", ["humer"]),
-    ("Sidama", "Hawassa", ["awassa", "hawasa"]),
-    ("Sidama", "Yirgalem", []),
-    ("South Ethiopia", "Arba Minch", ["arbaminch"]),
-    ("South Ethiopia", "Dilla", []),
-    ("South Ethiopia", "Sodo", ["wolaita sodo", "soddo"]),
-    ("South Ethiopia", "Jinka", []),
-    ("South Ethiopia", "Konso", []),
-    ("South Ethiopia", "Werabe", []),
-    ("Central Ethiopia", "Hosaena", ["hosaina", "hossana"]),
-    ("Central Ethiopia", "Butajira", []),
-    ("Central Ethiopia", "Wolkite", ["welkite"]),
-    ("Central Ethiopia", "Durame", []),
-    ("South West Ethiopia", "Mizan Teferi", ["mizan"]),
-    ("South West Ethiopia", "Tepi", []),
-    ("South West Ethiopia", "Bonga", []),
-    ("Somali", "Jijiga", ["jigjiga"]),
-    ("Afar", "Semera", []),
-    ("Afar", "Asaita", ["assayta", "asayta"]),
-    ("Afar", "Logiya", ["logia"]),
-    ("Afar", "Dubti", []),
-    ("Benishangul-Gumuz", "Asosa", ["assosa"]),
-    ("Gambela", "Gambela", ["gambella"]),
-    ("Harari", "Harar", ["harer"]),
+    ("Addis Ababa", "Addis Ababa",
+     ["addis abeba", "finfinne", "aa", "sheger",
+      "አዲስ አበባ", "አዲስ አቤባ", "ፊንፊኔ", "ሸገር"]),
+    ("Addis Ababa", "Bole",
+     ["bole medhanealem", "bole michael", "bole mikael",
+      "haya hulet", "airport", "gerji", "ገርጂ",
+      "ቦሌ", "ቦሌ ሚካኤል", "ሃያ ሁለት", "አይርፖርት"]),
+    ("Addis Ababa", "Kirkos",
+     ["mexico", "kazanchis", "wello sefer", "wollo sefer",
+      "stadium", "ክርቆስ", "ሜክሲኮ", "ካዛንቺስ", "ወሎ ሰፈር",
+      "ስታዲየም"]),
+    ("Addis Ababa", "Yeka", ["megenagna", "megnagna",
+                             "የካ", "መገናኛ"]),
+    ("Addis Ababa", "Arada",
+     ["piassa", "piazza", "arat kilo", "4 kilo",
+      "sidist kilo", "6 kilo", "amest kilo", "5 kilo",
+      "አራዳ", "ፒያሳ", "አራት ኪሎ", "ስድስት ኪሎ",
+      "አምስት ኪሎ"]),
+    ("Addis Ababa", "Lideta", ["ferensay", "ልደታ", "ፈረንሳይ"]),
+    ("Addis Ababa", "Kolfe Keranio",
+     ["kolfe", "kera", "bethel", "asko",
+      "ኮልፌ", "ቄራ", "ቤተል", "አስኮ"]),
+    ("Addis Ababa", "Nifas Silk-Lafto",
+     ["nifas silk", "saris", "gofa", "lafto", "jemo", "lebu",
+      "bisrate gebriel",
+      "ንፋስ ስልክ", "ሳሪስ", "ጎፋ", "ላፍቶ", "ጀሞ", "ላቡ",
+      "ብስራተ ገብርኤል"]),
+    ("Addis Ababa", "Akaki Kaliti",
+     ["akaki", "kality", "kaliti", "qality", "qaliti",
+      "bole bulbula", "tuludimtu", "tulu dimtu",
+      "አቃቂ", "ቃሊቲ", "ቦሌ ቡልቡላ", "ጱሉ ድምጡ"]),
+    ("Addis Ababa", "Addis Ketema",
+     ["merkato", "teklehaymanot",
+      "አዲስ ከተማ", "መርካቶ", "ተክለሃይማኖት"]),
+    ("Addis Ababa", "Gulele",
+     ["shiromeda", "shiro meda", "entoto",
+      "ጉለሌ", "ሽሮ ሜዳ", "እንጦጦ"]),
+    ("Addis Ababa", "Lemi Kura",
+     ["cmc", "ayat", "summit", "goro", "kura", "cmc michael",
+      "ለሚ ኩራ", "አያት", "ሲኤምሲ", "ሳሚት", "ጎሮ", "ኩራ",
+      "ሲኤምሲ ሚካኤል"]),
+    ("Dire Dawa", "Dire Dawa", ["diredawa", "ድሬዳዋ"]),
+    ("Oromia", "Adama", ["nazret", "nazareth",
+                         "አዳማ", "ኣዳማ", "ናዝሬት"]),
+    ("Oromia", "Bishoftu", ["debre zeit", "debrezeit",
+                            "ቢሾፍቱ", "ደብረ ዘይት"]),
+    ("Oromia", "Jimma", ["ጅማ", "ጂማ"]),
+    ("Oromia", "Nekemte", ["nekempte", "ነቀምቴ", "ነቀምት"]),
+    ("Oromia", "Shashamane", ["shashemene", "ሸሸመኔ"]),
+    ("Oromia", "Ambo", ["አምቦ"]),
+    ("Oromia", "Asella", ["asela", "አሰላ"]),
+    ("Oromia", "Bale Robe", ["robe", "ሮቤ"]),
+    ("Oromia", "Goba", ["ጎባ"]),
+    ("Oromia", "Mojo", ["ሞጆ"]),
+    ("Oromia", "Sebeta", ["ሰበታ"]),
+    ("Oromia", "Burayu", ["ቡራዩ"]),
+    ("Oromia", "Sululta", ["ሱሉልታ", "ሱልልታ"]),
+    ("Oromia", "Holeta", ["holetta", "ሆለታ"]),
+    ("Oromia", "Fiche", ["fitche", "ፍጬ"]),
+    ("Oromia", "Metehara", ["matahara", "መተሃራ", "መተሀራ"]),
+    ("Oromia", "Batu", ["ziway", "zeway", "ዝዋይ", "ዢዋይ"]),
+    ("Oromia", "Dukem", ["ዱከም"]),
+    ("Amhara", "Bahir Dar",
+     ["bahirdar", "bahrdar", "bahar dar", "baher dar",
+      "tis abay", "tisabay", "samera", "giyon", "gion",
+      "shimbit", "tana",
+      "ባህር ዳር", "ባሕር ዳር", "ቲስ አባይ", "ሳማራ", "ጅዮን",
+      "ሽምቢት", "ታና"]),
+    ("Amhara", "Gondar", ["gonder", "ጎንደር", "ጐንደር"]),
+    ("Amhara", "Dessie", ["desie", "ደሴ", "ደሤ"]),
+    ("Amhara", "Kombolcha", ["kembolcha", "ከምቦልቻ"]),
+    ("Amhara", "Debre Birhan", ["ደብረ ብርሃን"]),
+    ("Amhara", "Debre Markos", ["debremarkos", "ደብረ ማርቆስ"]),
+    ("Amhara", "Debre Tabor", ["ደብረ ታቦር"]),
+    ("Amhara", "Woldia", ["weldiya", "ወልድያ", "ወልዲያ"]),
+    ("Amhara", "Injibara", ["እንጅባራ"]),
+    ("Amhara", "Finote Selam", ["ፍኖተ ሰላም"]),
+    ("Amhara", "Lalibela", ["ላሊበላ"]),
+    ("Amhara", "Metema", ["metemma", "መተማ"]),
+    ("Tigray", "Mekelle", ["mekele", "mek'ele", "meqele",
+                           "መቀሌ", "መቐለ"]),
+    ("Tigray", "Adigrat", ["አድግራት", "ኣድግራት"]),
+    ("Tigray", "Axum", ["aksum", "አክሱም", "ኣክሱም"]),
+    ("Tigray", "Shire", ["shire endaselassie", "indasilase",
+                         "ሽረ", "ሽሬ"]),
+    ("Tigray", "Alamata", ["አላማጣ"]),
+    ("Tigray", "Humera", ["humer", "ሁመራ"]),
+    ("Sidama", "Hawassa", ["awassa", "hawasa",
+                           "አዋሳ", "ሐዋሳ", "ሀዋሳ"]),
+    ("Sidama", "Yirgalem", ["ይርጋለም"]),
+    ("South Ethiopia", "Arba Minch", ["arbaminch", "አርባ ምንጭ"]),
+    ("South Ethiopia", "Dilla", ["ዲላ"]),
+    ("South Ethiopia", "Sodo",
+     ["wolaita sodo", "wolayta", "soddo",
+      "ሶዶ", "ሦዶ", "ወላይታ ሶዶ", "ወላይታ"]),
+    ("South Ethiopia", "Jinka", ["ጅንካ"]),
+    ("South Ethiopia", "Konso", ["ኮንሶ"]),
+    ("South Ethiopia", "Werabe", ["ወራቤ"]),
+    ("Central Ethiopia", "Hosaena",
+     ["hosaina", "hossana", "ሆሣዕና", "ሆሳእና"]),
+    ("Central Ethiopia", "Butajira", ["ቡታጅራ"]),
+    ("Central Ethiopia", "Wolkite", ["welkite", "ወልቂጤ"]),
+    ("Central Ethiopia", "Durame", ["ዱራሜ"]),
+    ("South West Ethiopia", "Mizan Teferi", ["mizan", "ሚዛን ተፈሪ"]),
+    ("South West Ethiopia", "Tepi", ["ቴፒ"]),
+    ("South West Ethiopia", "Bonga", ["ቦንጋ"]),
+    ("Somali", "Jijiga", ["jigjiga", "ጅጅጋ", "ጅግጅጋ"]),
+    ("Afar", "Semera", ["ሰመራ"]),
+    ("Afar", "Awash", ["አዋሽ"]),
+    ("Afar", "Asaita", ["assayta", "asayta", "አሳይታ"]),
+    ("Afar", "Logiya", ["logia", "ሎጊያ"]),
+    ("Afar", "Dubti", ["ዱብቲ"]),
+    ("Benishangul-Gumuz", "Asosa", ["assosa", "አሶሳ"]),
+    ("Gambela", "Gambela", ["gambella", "ጋምቤላ"]),
+    ("Harari", "Harar", ["harer", "ሐረር", "ሀረር"]),
 ]
 
 
@@ -185,6 +235,9 @@ def _seed_places() -> None:
     if config.COUNTRY != "ET":
         return                       # only ET seeded for now
     with _conn() as c:
+        # places is derived data — rebuild so norm changes and
+        # seed edits never leave stale rows behind
+        c.execute("DELETE FROM places")
         for region, city, aka in _PLACES_ET:
             names = [city] + list(aka)
             for n in names:
@@ -195,7 +248,10 @@ def _seed_places() -> None:
 
 def resolve_place(name: str) -> list[dict]:
     """Name → [(country, region, city)] from the truth table.
-    [] = unknown, 1 = resolved, >1 = ambiguous (ask which)."""
+    [] = unknown, 1 = resolved, >1 = ambiguous (ask which).
+    Exact-norm first; then prefix containment so a truncated
+    name ('ባህር' for 'ባህር ዳር', 'bahir' for 'Bahir Dar') still
+    resolves — or returns >1 to ask when it's truly ambiguous."""
     n = _norm(name)
     if not n:
         return []
@@ -203,6 +259,11 @@ def resolve_place(name: str) -> list[dict]:
         rows = c.execute(
             "SELECT DISTINCT country, region, city FROM places "
             "WHERE norm=?", (n,)).fetchall()
+        if not rows and len(n) >= 3:
+            rows = c.execute(
+                "SELECT DISTINCT country, region, city FROM "
+                "places WHERE norm LIKE ? || '%' OR ? LIKE "
+                "norm || '%'", (n, n)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -428,7 +489,9 @@ def search(kind: str, area: str = "", bedrooms: str = "",
            country: str = "") -> list[dict]:
     """Public search — active, unexpired rows only, newest first.
     Filters are substring matches against our own column names.
-    `city` also sweeps `area` — legacy rows stored the city there."""
+    `city` sweeps `area` and `region` too — legacy rows stored
+    the city in `area`, and a regional capital ('Addis Ababa')
+    covers rows posted in its sub-cities (Bole, CMC…)."""
     if kind not in KIND_TABLES:
         raise ValueError(f"unknown listing kind: {kind}")
     q = (f"SELECT * FROM {KIND_TABLES[kind]} WHERE active=1 "
@@ -444,8 +507,9 @@ def search(kind: str, area: str = "", bedrooms: str = "",
             args.append(f"%{_norm(val)}%")
     if city:
         q += (f" AND ({strip.format(c='city')} LIKE ? OR "
-              f"{strip.format(c='area')} LIKE ?)")
-        args += [f"%{_norm(city)}%"] * 2
+              f"{strip.format(c='area')} LIKE ? OR "
+              f"{strip.format(c='region')} LIKE ?)")
+        args += [f"%{_norm(city)}%"] * 3
     args.append(limit)
     with _conn() as c:
         return [dict(r) for r in c.execute(
