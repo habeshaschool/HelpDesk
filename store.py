@@ -14,8 +14,8 @@ def _conn() -> sqlite3.Connection:
 
 
 # one table per service — management reads each kind on its own.
-# core columns shared; the extra columns are what make that kind
-# different. New service = a new entry here + a CREATE TABLE.
+# core columns shared; _KIND_EXTRA is where a kind's own columns
+# go. New service = a new entry here + a CREATE TABLE.
 _KIND_CORE = """
     id INTEGER PRIMARY KEY, title TEXT, description TEXT,
     area TEXT, price TEXT, contact TEXT,
@@ -25,15 +25,11 @@ _KIND_CORE = """
 KIND_TABLES = {
     "house_rent": "house_rent",   # + bedrooms
     "house_sell": "house_sell",   # + bedrooms
-    "car_rent":   "car_rent",     # + make model year
-    "car_sell":   "car_sell",     # + make model year mileage
 }
 
 _KIND_EXTRA = {
     "house_rent": ", bedrooms TEXT",
     "house_sell": ", bedrooms TEXT",
-    "car_rent":   ", make TEXT, model TEXT, year TEXT",
-    "car_sell":   ", make TEXT, model TEXT, year TEXT, mileage TEXT",
 }
 
 
@@ -57,6 +53,8 @@ def init() -> None:
         c.execute("""CREATE TABLE IF NOT EXISTS tg_links (
             chat_id TEXT PRIMARY KEY, user_id INTEGER,
             created REAL)""")
+        for dead in ("car_rent", "car_sell"):   # dropped kinds
+            c.execute(f"DROP TABLE IF EXISTS {dead}")
     ensure_super()
 
 
@@ -254,7 +252,7 @@ def insert_listing(kind: str, fields: dict) -> int:
 
 
 def search(kind: str, area: str = "", bedrooms: str = "",
-           make: str = "", model: str = "", limit: int = 10) -> list[dict]:
+           limit: int = 10) -> list[dict]:
     """Public search — active, unexpired rows only, newest first.
     Filters are substring matches against our own column names."""
     if kind not in KIND_TABLES:
@@ -264,8 +262,7 @@ def search(kind: str, area: str = "", bedrooms: str = "",
     args: list = [time.time()]
     # spaces mean nothing in place names — "bahir dar" must match
     # a row stored as "bahridar" (and vice versa)
-    for col, val in (("area", area), ("bedrooms", bedrooms),
-                     ("make", make), ("model", model)):
+    for col, val in (("area", area), ("bedrooms", bedrooms),):
         if val and col in _KIND_CORE + _KIND_EXTRA[kind]:
             q += (f" AND REPLACE(LOWER({col}),' ','') "
                   "LIKE ?")

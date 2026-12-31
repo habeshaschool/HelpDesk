@@ -24,11 +24,14 @@ def test_tables_exist():
             *store.KIND_TABLES.values()} <= names
 
 
-def test_kind_columns_differ():
+def test_kind_columns():
     with store._conn() as c:
-        house = {r[1] for r in c.execute("PRAGMA table_info(house_rent)")}
-        car = {r[1] for r in c.execute("PRAGMA table_info(car_sell)")}
-    assert "bedrooms" in house and "mileage" in car
+        cols = {r[1] for r in c.execute("PRAGMA table_info(house_rent)")}
+    assert "bedrooms" in cols
+    # dead kinds are dropped on init
+    gone = c.execute("SELECT name FROM sqlite_master WHERE "
+                     "name IN ('car_rent','car_sell')").fetchall()
+    assert not gone
 
 
 # ---------- users ----------
@@ -108,13 +111,11 @@ def _fields(**kw):
 
 def test_insert_each_kind_with_extras():
     h = store.insert_listing("house_rent", _fields(bedrooms="2"))
-    c = store.insert_listing("car_sell",
-                             _fields(make="Toyota", year="2015",
-                                     mileage="90k"))
-    assert h and c   # separate tables, separate rowid sequences
+    s = store.insert_listing("house_sell", _fields(bedrooms="5"))
+    assert h and s   # separate tables, separate rowid sequences
     row = store.listings("house_rent")[0]
     assert row["bedrooms"] == "2" and row["active"] == 1
-    assert store.listings("car_sell")[0]["make"] == "Toyota"
+    assert store.listings("house_sell")[0]["bedrooms"] == "5"
 
 
 def test_unknown_kind_rejected():
@@ -141,13 +142,13 @@ def test_listings_active_filter():
 def test_clean_expired_sweeps_all_kinds():
     old = time.time() - 100
     store.insert_listing("house_rent", _fields(expires=old))
-    store.insert_listing("car_rent", _fields(expires=old))
-    store.insert_listing("car_sell",
+    store.insert_listing("house_sell", _fields(expires=old))
+    store.insert_listing("house_sell",
                          _fields(expires=time.time() + 1000))
     store.insert_listing("house_rent", _fields(expires=0))  # never
     assert store.clean_expired() == 2
     assert len(store.listings("house_rent")) == 1   # the expires=0 one
-    assert len(store.listings("car_sell")) == 1
+    assert len(store.listings("house_sell")) == 1
 
 
 # ---------- settings ----------

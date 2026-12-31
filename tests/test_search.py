@@ -51,9 +51,9 @@ def _seed():
     store.insert_listing("house_rent", {
         "title": "expired", "area": "Bole", "user_id": 1,
         "created": 3, "expires": 1})            # expired in 1970
-    store.insert_listing("car_sell", {
-        "title": "Corolla", "area": "Bole", "make": "Toyota",
-        "model": "Corolla", "user_id": 1,
+    store.insert_listing("house_sell", {
+        "title": "Villa for sale", "area": "Bole", "price": "1.8M",
+        "contact": "0933", "user_id": 1,
         "created": 4, "expires": 0})
 
 
@@ -77,18 +77,10 @@ def test_search_excludes_expired_and_inactive():
     assert "expired" not in titles and "dead" not in titles
 
 
-def test_search_bedrooms_only_when_column_exists():
+def test_search_bedrooms():
     _seed()
     assert [r["title"] for r in store.search(
         "house_rent", bedrooms="2")] == ["2BR Bole"]
-    assert store.search("car_sell", bedrooms="2") == [] or True
-
-
-def test_search_car_make_model():
-    _seed()
-    rows = store.search("car_sell", make="toyota", model="corolla")
-    assert [r["title"] for r in rows] == ["Corolla"]
-    assert store.search("car_sell", make="honda") == []
 
 
 def test_search_area_space_variants():
@@ -149,7 +141,7 @@ def test_tool_search_no_kind_searches_all():
     ss = SearchSession()
     out = json.loads(ss._run_tool("search_listings", {}))
     titles = {r["title"] for r in out}
-    assert titles == {"2BR Bole", "1BR CMC", "Corolla"}
+    assert titles == {"2BR Bole", "1BR CMC", "Villa for sale"}
                                              # expired excluded
 
 
@@ -188,7 +180,7 @@ def test_tool_browse_counts_per_kind():
     _seed()
     ss = SearchSession()
     out = json.loads(ss._run_tool("browse_catalogue", {}))
-    assert out == {"house-rental": 2, "car-sale": 1}
+    assert out == {"house-rental": 2, "house-sale": 1}
 
 
 def test_tool_browse_group_filters():
@@ -199,7 +191,7 @@ def test_tool_browse_group_filters():
     assert r == {"house-rental": 2}
     s = json.loads(ss._run_tool("browse_catalogue",
                                 {"group": "sell"}))
-    assert s == {"car-sale": 1}
+    assert s == {"house-sale": 1}
 
 
 def test_tool_browse_empty_db():
@@ -273,9 +265,9 @@ def test_tool_unknown_name():
 # ---------- step loop ----------
 
 def test_plain_reply_no_tool_call():
-    _llm(_say("House to rent or a car?"))
+    _llm(_say("To rent or to buy?"))
     ss = SearchSession()
-    assert ss.step("i want to rent") == "House to rent or a car?"
+    assert ss.step("i want a house") == "To rent or to buy?"
 
 
 def test_tool_call_then_answer():
@@ -305,7 +297,7 @@ def test_multi_tool_calls_in_one_message():
                {"id": "c2", "type": "function",
                 "function": {"name": "browse_catalogue",
                              "arguments": "{}"}}]}
-    _llm(msg, _say("Houses and cars listed."))
+    _llm(msg, _say("Houses listed."))
     ss = SearchSession()
     ss.step("compare everything")
     tools = [m for m in ss.history if m["role"] == "tool"]
@@ -345,12 +337,12 @@ def test_text_emitted_tool_call_promoted():
     tool_call — must be promoted and executed."""
     _seed()
     _llm(_say('{"name": "search_listings", "arguments": '
-              '{"kind": "car_sell"}}'),
-         _say("Here is the Corolla."))
+              '{"kind": "house_sell"}}'),
+         _say("Here is the villa."))
     ss = SearchSession()
-    r = ss.step("cars for sale")
-    assert r == "Here is the Corolla."
-    assert ss.last_results[0]["title"] == "Corolla"
+    r = ss.step("houses for sale")
+    assert r == "Here is the villa."
+    assert ss.last_results[0]["title"] == "Villa for sale"
     assert any(m["role"] == "tool" for m in ss.history)
 
 

@@ -209,32 +209,6 @@ def test_bad_kind_rejected(user):
         PostSession("spaceships", user)
 
 
-def test_car_post_collects_car_fields(user):
-    """Regression: make/model used to be dropped by POST_SCHEMA —
-    car posts could never finish the required fields."""
-    _llm(json.dumps({"area": "Bole", "price": "1.8M",
-                     "description": "clean car", "make": "Toyota",
-                     "model": "Corolla", "year": "2015",
-                     "mileage": "92k", "contact": "0911"}),
-         json.dumps({"confirmed": True}))
-    ps = PostSession("car_sell", user)
-    ps.step("selling my corolla in bole")
-    assert ps.stage == "confirm"
-    ps.step("yes")
-    row = store.listings("car_sell")[0]
-    assert row["make"] == "Toyota" and row["model"] == "Corolla"
-    assert row["mileage"] == "92k"
-
-
-def test_car_post_asks_for_make_and_model(user):
-    _llm(json.dumps({"area": "Bole", "price": "1.8M",
-                     "description": "clean car"}))
-    ps = PostSession("car_sell", user)
-    r = ps.step("selling a car in bole")
-    assert "make" in r              # required for cars
-    assert ps.stage == "collect"
-
-
 def test_house_sell_post(user):
     _llm(json.dumps({"area": "Ayat", "price": "8M",
                      "description": "G+1 villa", "bedrooms": "5",

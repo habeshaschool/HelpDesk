@@ -150,7 +150,7 @@ def test_done_post_clears_session():
 
 
 def test_unknown_command_searches():
-    _say("We have houses and cars — what do you need?")
+    _say("We have houses — what do you need?")
     r = bot._handle(CHAT, "/whatever hello")
     # unknown slash text falls through to search
     assert "houses" in r

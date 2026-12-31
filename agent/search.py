@@ -72,7 +72,7 @@ def _num(v) -> float | None:
 def _rows(rows: list[dict]) -> list[dict]:
     """Compact view of a row for the model — no internals."""
     keep = ("title", "description", "area", "price", "contact",
-            "bedrooms", "make", "model", "year", "mileage")
+            "bedrooms")
     return [{k: r[k] for k in keep if r.get(k)} for r in rows]
 
 
@@ -121,8 +121,6 @@ class SearchSession:
                     rows += store.search(
                         k, area=area,
                         bedrooms=str(args.get("bedrooms") or ""),
-                        make=str(args.get("make") or ""),
-                        model=str(args.get("model") or ""),
                         limit=cap)
                 rows.sort(key=lambda r: r.get("created") or 0,
                           reverse=True)
@@ -146,8 +144,8 @@ class SearchSession:
                     if price_ok(r)][:lim]
             self.last_results = rows
             self.filters = {f: args.get(f) for f in
-                            ("kind", "area", "bedrooms", "make",
-                             "model", "min_price", "max_price")
+                            ("kind", "area", "bedrooms",
+                             "min_price", "max_price")
                             if args.get(f)}
             if not rows and args.get("area"):
                 # misspelt variant of a real area? fuzzy-match the

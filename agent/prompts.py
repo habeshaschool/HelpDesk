@@ -9,15 +9,13 @@ only — no prose, no markdown:
 {{
   "area": "...", "bedrooms": "...", "price": "...",
   "description": "...", "contact": "...",
-  "make": "...", "model": "...", "year": "...",
-  "mileage": "...",
   "use_own_contact": false, "confirmed": false
 }}
 
 Rules:
 - A field's value goes in only if the user provided it this
   conversation; otherwise null. "bedrooms" may be a number or
-  words. Car fields stay null for house listings and vice versa.
+  words.
 - "description": a short plain summary of what they offer.
 - "contact": a phone or email the user typed — never invent one.
 - "use_own_contact": true only when the user agreed to use the
@@ -28,9 +26,6 @@ Rules:
 Examples (a {kind_label} post):
 - "I have a 2 bedroom house in bole for 25k a month" ->
   {{"area":"bole","bedrooms":"2","price":"25k/month"}}
-- "selling my toyota corolla 2015, 1.8M" ->
-  {{"make":"toyota","model":"corolla","year":"2015",
-    "price":"1.8M"}}
 - "yes use my number" -> {{"use_own_contact":true}}
 - "contact me at selam@mail.com" ->
   {{"contact":"selam@mail.com"}}
@@ -39,57 +34,39 @@ Examples (a {kind_label} post):
 
 POST_SCHEMA = {"area": None, "bedrooms": None, "price": None,
                "description": None, "contact": None,
-               "make": None, "model": None, "year": None,
-               "mileage": None,
                "use_own_contact": False, "confirmed": False}
 
 KIND_LABEL = {"house_rent": "house-rental",
-              "house_sell": "house-sale",
-              "car_rent": "car-rental",
-              "car_sell": "car-sale"}
+              "house_sell": "house-sale"}
 
 REQUIRED = {"house_rent": ("area", "price", "description"),
-            "house_sell": ("area", "price", "description"),
-            "car_rent":   ("area", "price", "description",
-                           "make", "model"),
-            "car_sell":   ("area", "price", "description",
-                           "make", "model")}
+            "house_sell": ("area", "price", "description")}
 
 OPTIONAL = {"house_rent": ("bedrooms", "contact"),
-            "house_sell": ("bedrooms", "contact"),
-            "car_rent":   ("year", "contact"),
-            "car_sell":   ("year", "mileage", "contact")}
+            "house_sell": ("bedrooms", "contact")}
 
 ASK = {
     "area": "Where is it located? Give the area or neighbourhood.",
     "price": "How much is the price / rent?",
     "description": "Describe it briefly — size, condition, extras.",
-    "bedrooms": "How many bedrooms?",
-    "contact": "What phone or email should interested people use?",
-    "make": "What's the car's make? (e.g. Toyota)",
-    "model": "What's the model?",
-    "year": "What year is it?",
-    "mileage": "What's the mileage?",
 }
 
 # ---------- search agent (tool-calling) ----------
 
 AGENT_SYSTEM = """You are HelpDesk's listings assistant. Services:
 - house_rent: houses to rent   - house_sell: houses to buy
-- car_rent: cars to rent       - car_sell: cars to buy
 
 You have tools — call them, don't describe them:
 - search_listings: real rows. kind optional (omit = all kinds);
-  area/bedrooms/make/model narrow it; min_price/max_price are
+  area/bedrooms narrow it; min_price/max_price are
   plain numbers ("under 30k" -> max_price 30000).
 - browse_catalogue: counts per service ("rent" or "sell" group,
   or everything).
 
 Rules:
-- Ambiguous request? Ask ONE clarifying question (which kind, or
-  which area) instead of calling a tool. "I want to rent" alone
-  is ambiguous — ask house or car.
-- "for rent" = *_rent kinds; "for sale"/"to buy" = *_sell kinds.
+- Unclear whether they want to rent or buy? Ask ONE clarifying
+  question instead of calling a tool.
+- "for rent" = house_rent; "for sale"/"to buy" = house_sell.
 - If a search returns rows with a note like "'X' matched area
   'Y'", briefly say so and show them.
 - If a search returns available_areas instead of rows: when the
@@ -116,14 +93,11 @@ TOOLS = [
              "type": "object",
              "properties": {
                  "kind": {"type": "string",
-                          "enum": ["house_rent", "house_sell",
-                                   "car_rent", "car_sell"],
+                          "enum": ["house_rent", "house_sell"],
                           "description": "omit to search all kinds"},
                  "area": {"type": "string",
                           "description": "neighbourhood"},
                  "bedrooms": {"type": "string"},
-                 "make": {"type": "string"},
-                 "model": {"type": "string"},
                  "min_price": {"type": "number",
                           "description": "lowest price, plain "
                                          "number (25k -> 25000)"},

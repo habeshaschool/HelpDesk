@@ -24,11 +24,9 @@ _post: dict[str, PostSession] = {}
 _await_login: set[str] = set()
 _await_kind: set[str] = set()
 
-_KINDS = {"1": "house_rent", "2": "house_sell",
-          "3": "car_rent", "4": "car_sell"}
+_KINDS = {"1": "house_rent", "2": "house_sell"}
 _KIND_MENU = ("What are you posting? Reply with a number:\n"
-              "1 — house for rent\n2 — house for sale\n"
-              "3 — car for rent\n4 — car for sale")
+              "1 — house for rent\n2 — house for sale")
 
 
 def _call(method: str, **kw) -> dict:
@@ -49,7 +47,7 @@ def _start_post(chat_id: str, kind: str) -> str:
 
 def _handle(chat_id: str, text: str) -> str:
     if text.startswith("/start"):
-        return ("Hi — ask me about houses/cars to rent or buy.\n"
+        return ("Hi — ask me about houses to rent or buy.\n"
                 "Commands: /post to add a listing, "
                 "/cancel to stop posting.")
     if text.startswith("/cancel"):
