@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import config
 import store
 from agent.post import PostSession
 from agent.search import SearchSession
@@ -50,7 +51,8 @@ class AuthIn(BaseModel):
 
 def _login(user_id: int, resp: Response) -> dict:
     tok = store.issue_session(user_id)
-    resp.set_cookie(COOKIE, tok, httponly=True, samesite="lax")
+    resp.set_cookie(COOKIE, tok, httponly=True, samesite="lax",
+                    secure=config.SECURE_COOKIES)
     return {"ok": True}
 
 
@@ -152,7 +154,8 @@ def ask_chat(body: ChatIn, req: Request, resp: Response) -> dict:
     if not sid:
         import secrets
         sid = secrets.token_hex(8)
-        resp.set_cookie("ask", sid, httponly=True, samesite="lax")
+        resp.set_cookie("ask", sid, httponly=True, samesite="lax",
+                        secure=config.SECURE_COOKIES)
     ss = _ASKERS.setdefault(sid, SearchSession())
     return {"reply": ss.step(body.text.strip())}
 

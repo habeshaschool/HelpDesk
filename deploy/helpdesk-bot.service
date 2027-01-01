@@ -1,0 +1,13 @@
+[Unit]
+Description=HelpDesk Telegram bot (polling)
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/helpdesk
+EnvironmentFile=/etc/helpdesk.env
+ExecStart=/opt/helpdesk/.venv/bin/python -u bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

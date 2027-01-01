@@ -1,0 +1,13 @@
+[Unit]
+Description=HelpDesk API (uvicorn)
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/helpdesk
+EnvironmentFile=/etc/helpdesk.env
+ExecStart=/opt/helpdesk/.venv/bin/python -m uvicorn api.app:app --host 127.0.0.1 --port 8300
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
