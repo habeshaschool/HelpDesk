@@ -421,6 +421,36 @@ def tg_user(chat_id: str) -> dict | None:
     return u
 
 
+def user_by_phone(phone: str) -> int | None:
+    """Telegram-verified phone → user id. Normalizes both sides so
+    a '0911…' website signup still matches the '+251…' telegram
+    sends."""
+    want = norm_phone(phone)
+    if not want:
+        return None
+    with _conn() as c:
+        rows = c.execute("SELECT id, phone FROM users").fetchall()
+    for r in rows:
+        if r["phone"] and norm_phone(r["phone"]) == want:
+            return r["id"]
+    return None
+
+
+def create_tg_user(phone: str) -> int | None:
+    """Auto-account for a telegram poster — no password; '!tg'
+    can never match check_login's salt$hash, so the row stays
+    telegram-only until update_password upgrades it."""
+    uid = user_by_phone(phone)
+    if uid:
+        return uid
+    with _conn() as c:
+        cur = c.execute(
+            "INSERT INTO users (phone,email,pw_hash,created) "
+            "VALUES (?,?,?,?)",
+            (norm_phone(phone), "", "!tg", time.time()))
+        return cur.lastrowid
+
+
 def get_setting(key: str, default: str = "") -> str:
     with _conn() as c:
         r = c.execute("SELECT value FROM settings WHERE key=?",

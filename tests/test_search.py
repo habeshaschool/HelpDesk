@@ -722,3 +722,32 @@ def test_english_reply_quoting_amharic_title_ok():
          _say(prose))
     r = SearchSession().step("houses in bole?")
     assert r == prose
+
+
+def test_limit_zero_means_default():
+    """limit=0 is 'no limit' to the model — must not empty
+    the result set."""
+    store.insert_listing("house_rent", {
+        "title": "x", "area": "Bole", "price": "1",
+        "contact": "c", "country": "ET", "user_id": 1,
+        "created": 9, "expires": 0})
+    ss = SearchSession()
+    out = json.loads(ss._run_tool("search_listings",
+                                  {"limit": 0}))
+    assert out[0]["title"] == "x" and ss._event == "results"
+    # negative is truthy — 'or' alone wouldn't catch it
+    out = json.loads(ss._run_tool("search_listings",
+                                  {"limit": -5}))
+    assert out[0]["title"] == "x"
+
+
+def test_tool_results_carry_real_unicode():
+    """Tool output must hold real Ethiopic chars — the 8B echoes
+    escaped unicode verbatim into its replies."""
+    store.insert_listing("house_rent", {
+        "title": "ቤት በቦሌ", "area": "Bole", "price": "1",
+        "contact": "c", "country": "ET", "user_id": 1,
+        "created": 9, "expires": 0})
+    raw = SearchSession()._run_tool("search_listings",
+                                    {"area": "Bole"})
+    assert "ቤት በቦሌ" in raw and "\\u" not in raw

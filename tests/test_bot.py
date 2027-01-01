@@ -13,6 +13,7 @@ from agent import llm
 def _clean():
     bot._search.clear(); bot._post.clear()
     bot._await_login.clear(); bot._await_kind.clear()
+    bot._markups.clear()
     yield
     with store._conn() as c:
         for t in ("users", "sessions", "settings", "tg_links",
@@ -37,7 +38,8 @@ CHAT = "555"
 
 
 def test_start_greets():
-    assert "ask me" in bot._handle(CHAT, "/start").lower()
+    r = bot._handle(CHAT, "/start")
+    assert "find houses" in r.lower() and "/post" in r
 
 
 def test_plain_text_goes_to_search():
@@ -154,3 +156,73 @@ def test_unknown_command_searches():
     r = bot._handle(CHAT, "/whatever hello")
     # unknown slash text falls through to search
     assert "houses" in r
+
+
+def test_contact_share_creates_and_links():
+    """Self-shared number → auto account → kind menu."""
+    bot._handle(CHAT, "/post")
+    r = bot._handle_contact(
+        CHAT, {"user_id": 42, "phone_number": "+251911223344"}, 42)
+    assert "Account linked" in r and "What are you posting" in r
+    assert store.tg_user(CHAT)["phone"] == "+251911223344"
+    assert CHAT in bot._await_kind
+    assert CHAT not in bot._await_login
+
+
+def test_contact_share_matches_existing_user():
+    """Same number in another format → same account, not a dup."""
+    uid = store.create_user(phone="0911223344", password="pw")
+    r = bot._handle_contact(
+        CHAT, {"user_id": 42, "phone_number": "+251911223344"}, 42)
+    assert "Account linked" in r
+    assert store.tg_user(CHAT)["id"] == uid
+
+
+def test_forwarded_contact_rejected():
+    """A card for someone else's number is NOT an identity."""
+    r = bot._handle_contact(
+        CHAT, {"user_id": 99, "phone_number": "+251911223344"}, 42)
+    assert "not your own" in r
+    assert store.tg_user(CHAT) is None
+
+
+def test_tg_user_has_no_password_login():
+    """'!tg' sentinel can never satisfy check_login."""
+    store.create_tg_user("+251911223344")
+    assert store.check_login("+251911223344", "anything") is None
+
+
+def test_dispatch_runs_and_types(monkeypatch):
+    """_dispatch → typing action + the reply, via stubbed tg."""
+    sent = []
+    monkeypatch.setattr(bot, "_call",
+                        lambda m, **kw: sent.append((m, kw)) or {})
+    f = bot._dispatch(CHAT, lambda: "hi")
+    f.result(timeout=5)
+    assert sent[0][0] == "sendChatAction"
+    assert sent[1][0] == "sendMessage" and sent[1][1]["text"] == "hi"
+
+
+def test_same_chat_serializes(monkeypatch):
+    """Two messages from one user never interleave — the lock
+    serializes them; different chats run in parallel."""
+    monkeypatch.setattr(bot, "_call", lambda m, **kw: {})
+    order = []
+    import threading as th
+    barrier = th.Barrier(2)
+
+    def work(tag, wait=False):
+        def _():
+            if wait:
+                barrier.wait(timeout=5)
+            order.append(tag)
+            return tag
+        return _
+
+    a = bot._dispatch(CHAT, work("a", wait=True))
+    b = bot._dispatch("999", work("b", wait=True))
+    c = bot._dispatch(CHAT, work("c"))
+    a.result(timeout=5); b.result(timeout=5); c.result(timeout=5)
+    # both first-tasks ran concurrently; 'c' waited on chat 555's lock
+    assert order.index("c") > min(order.index("a"),
+                                  order.index("b"))

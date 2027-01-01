@@ -144,14 +144,18 @@ class SearchSession:
                     self._catalogue[k] = len(rows)
             self.last_results = []
             self._event = "catalog"
-            return json.dumps(out or {"note": "no listings yet"})
+            return json.dumps(out or {"note": "no listings yet"},
+                              ensure_ascii=False)
 
         if name == "search_listings":
             kind = args.get("kind")
             kinds = [kind] if kind in store.KIND_TABLES \
                 else list(store.KIND_TABLES)
             try:
-                lim = min(int(args.get("limit") or 10), _MAX_ROWS)
+                # limit<=0 means "no limit" to the model —
+                # same convention as max_price — default to 10
+                lim = int(args.get("limit") or 10)
+                lim = min(lim, _MAX_ROWS) if lim > 0 else 10
             except (TypeError, ValueError):
                 lim = 10        # model passed junk like "omit"
             lo, hi = _num(args.get("min_price")), \
@@ -170,7 +174,8 @@ class SearchSession:
                 return json.dumps(
                     {"note": "ambiguous place — ask the user "
                              "which one, don't guess",
-                     "candidates": self._cands})
+                     "candidates": self._cands},
+                    ensure_ascii=False)
 
             # an explicit city resolves against the truth table:
             # >1 = ambiguous (ask), 1 = canonical, 0 = literal
@@ -244,7 +249,8 @@ class SearchSession:
                         return json.dumps(
                             {"note": f"'{args['area']}' matched "
                                      f"area '{norm[close[0]]}'",
-                             "results": _rows(rows)})
+                             "results": _rows(rows)},
+                            ensure_ascii=False)
             if not rows and args.get("area"):
                 # real place name we just don't have listings in?
                 # check the truth table — maybe it's a city
@@ -263,7 +269,8 @@ class SearchSession:
                             {"note": f"'{args['area']}' matched "
                                      f"city '{cands[0]['city']}, "
                                      f"{cands[0]['region']}'",
-                             "results": _rows(rows)})
+                             "results": _rows(rows)},
+                            ensure_ascii=False)
             if not rows:
                 areas = sorted({r.get("area") for k in kinds
                                 for r in store.search(
@@ -278,9 +285,11 @@ class SearchSession:
                               'that area'}' — listings exist ONLY "
                              "in the areas listed below; say that "
                              "plainly and offer to show them",
-                     "available_areas": areas})
+                     "available_areas": areas}, ensure_ascii=False)
             self._event = "results"
-            return json.dumps(_rows(rows))
+            # real unicode in tool results — the model echoes
+            # \uXXXX escapes verbatim to users
+            return json.dumps(_rows(rows), ensure_ascii=False)
 
         return json.dumps({"error": f"unknown tool {name}"})
 
