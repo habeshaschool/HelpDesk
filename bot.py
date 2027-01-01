@@ -31,12 +31,15 @@ _KINDS = {"1": "house_rent", "2": "house_sell"}
 _KIND_MENU = ("What are you posting? Reply with a number:\n"
               "1 — house for rent\n2 — house for sale")
 
-_CONTACT_KB = {
-    "keyboard": [[{"text": "Share my phone number",
-                  "request_contact": True}]],
-    "resize_keyboard": True,
-    "one_time_keyboard": True,
-}
+def _contact_kb(lang: str) -> dict:
+    label = "ስልክ ቁጥሬን አጋር" if lang == "am" \
+        else "Share my phone number"
+    return {"keyboard": [[{"text": label,
+                            "request_contact": True}]],
+            "resize_keyboard": True,
+            "one_time_keyboard": True}
+
+
 _REMOVE_KB = {"remove_keyboard": True}
 
 
@@ -68,13 +71,14 @@ def _lock_for(chat_id: str) -> threading.Lock:
 
 def _dispatch(chat_id: str, handler, *args):
     # handler + args, not a closure — a lambda here would read
-    # poll's loop vars at WORKER time, after they've moved on
+    # poll's loop vars at WORKER time, after they've moved on.
+    # handlers take chat_id first — it's bound HERE, at call time
     def work() -> None:
         with _lock_for(chat_id):
             try:
                 _call("sendChatAction", chat_id=chat_id,
                       action="typing")
-                _send(chat_id, handler(*args),
+                _send(chat_id, handler(chat_id, *args),
                       _markups.pop(chat_id, None))
             except Exception as e:
                 print("handler error:", e)
@@ -93,8 +97,8 @@ def _handle(chat_id: str, text: str) -> str:
     if text.startswith("/start"):
         return ("Selam — I find houses to rent or buy in "
                 "Ethiopia.\nTry: \"2 bedroom house in Bole under "
-                "40,000 birr\"\nHave a place to list? Send /post "
-                "— takes a minute.")
+                "40,000 birr\"\nHave a place to list? Just tell me "
+                "— or send /post.")
     if text.startswith("/cancel"):
         _post.pop(chat_id, None)
         _await_kind.discard(chat_id)
@@ -103,15 +107,7 @@ def _handle(chat_id: str, text: str) -> str:
 
     # ----- posting flow -----
     if text.startswith("/post"):
-        if not store.tg_user(chat_id):
-            _await_login.add(chat_id)
-            _markups[chat_id] = _CONTACT_KB
-            return ("To post, tap the button below — sharing "
-                    "your number creates (or finds) your "
-                    "account.\nOr send one line for a website "
-                    "account:\nlogin <phone or email> <password>")
-        _await_kind.add(chat_id)
-        return _KIND_MENU
+        return _post_gate(chat_id)
 
     if chat_id in _await_login:
         # 'login <ident> <password>' — password keeps its spaces
@@ -144,6 +140,14 @@ def _handle(chat_id: str, text: str) -> str:
     # ----- default: search -----
     ss = _search.setdefault(chat_id, SearchSession())
     reply = ss.step(text)
+    # the model heard posting intent — hand off to the flow
+    if ss._event == "post_intent":
+        ss._event = None
+        kind = ss._post_kind
+        if store.tg_user(chat_id) and \
+                kind in store.KIND_TABLES:
+            return _start_post(chat_id, kind)
+        return _post_gate(chat_id, ss._lang)
     # a miss is the moment posting matters most — advertise it
     if ss._event == "miss":
         hint = ("\n\nቤት አለዎት? /post ይላኩ" if ss._lang == "am"
@@ -171,6 +175,26 @@ def _handle_contact(chat_id: str, contact: dict,
     _await_kind.add(chat_id)
     _markups[chat_id] = _REMOVE_KB
     return f"Account linked to {phone}. {_KIND_MENU}"
+
+
+def _post_gate(chat_id: str, lang: str = "en") -> str:
+    """Entry to posting — contact-share if unlinked, else the
+    kind menu. Shared by /post and model-detected intent."""
+    if not store.tg_user(chat_id):
+        _await_login.add(chat_id)
+        _markups[chat_id] = _contact_kb(lang)
+        if lang == "am":
+            return ("ቤት ለመለጠፍ — ከታች ያለውን ቁልፍ በመጫን "
+                    "ስልክ ቁጥርዎን ያጋሩ።")
+        return ("To post, tap the button below — sharing "
+                "your number creates (or finds) your "
+                "account.\nOr send one line for a website "
+                "account:\nlogin <phone or email> <password>")
+    _await_kind.add(chat_id)
+    if lang == "am":
+        return ("ምን ይለጥፋሉ? ቁጥር ይላኩ:\n"
+                "1 — ቤት ለኪራይ\n2 — ቤት ለሽያጭ")
+    return _KIND_MENU
 
 
 def poll() -> None:

@@ -73,6 +73,9 @@ You have tools — call them, don't describe them:
   same-currency rows.
 - browse_catalogue: counts per service ("rent" or "sell" group,
   or everything).
+- start_posting: user wants to LIST their own property — they
+  own/offer it ("I have a house for rent", "ቤት አለኝ", "list my
+  place"). Not a search — hand them off.
 
 Rules:
 - Users may write in Amharic — extract tool args in English
@@ -131,6 +134,20 @@ TOOLS = [
                           "description": "highest price, plain "
                                          "number"},
                  "limit": {"type": "integer"}},
+             "required": []}}},
+    {"type": "function",
+     "function": {
+         "name": "start_posting",
+         "description": "User wants to post/list their own "
+                        "property (they own it — not searching).",
+         "parameters": {
+             "type": "object",
+             "properties": {
+                 "kind": {"type": "string",
+                          "enum": ["house_rent", "house_sell"],
+                          "description": "rent if offering for "
+                                         "rent, sell if for "
+                                         "sale; omit if unclear"}},
              "required": []}}},
     {"type": "function",
      "function": {

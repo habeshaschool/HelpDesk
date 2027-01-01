@@ -157,7 +157,12 @@ def ask_chat(body: ChatIn, req: Request, resp: Response) -> dict:
         resp.set_cookie("ask", sid, httponly=True, samesite="lax",
                         secure=config.SECURE_COOKIES)
     ss = _ASKERS.setdefault(sid, SearchSession())
-    return {"reply": ss.step(body.text.strip())}
+    reply = ss.step(body.text.strip())
+    if ss._event == "post_intent":
+        ss._event = None
+        reply += ("\n\nHead to the Post yours tab ↑ to list it "
+                  "here.")
+    return {"reply": reply}
 
 
 # ---------- admin ----------

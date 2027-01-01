@@ -120,6 +120,7 @@ class SearchSession:
         self._event = None         # what the tools did this turn
         self._cands: list = []     # ambiguous-place candidates
         self._catalogue: dict = {} # browse_catalogue counts
+        self._post_kind = None     # kind arg on start_posting
         self.history: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM}]
 
@@ -128,6 +129,13 @@ class SearchSession:
     def _run_tool(self, name: str, args: dict) -> str:
         print(f"[tool] {name} " +
               json.dumps(args, ensure_ascii=True), flush=True)
+        if name == "start_posting":
+            # intent flag — the caller (bot/web) owns routing;
+            # the tool result just stops the model rambling
+            self._event = "post_intent"
+            self._post_kind = args.get("kind")
+            return json.dumps({"note": "handing off to posting"})
+
         if name == "browse_catalogue":
             g = args.get("group")
             kinds = [k for k in store.KIND_TABLES
@@ -379,6 +387,7 @@ class SearchSession:
         self.history.append({"role": "user", "content": text})
         self._missed, self._areas = "", []
         self._event, self._cands, self._catalogue = None, [], {}
+        self._post_kind = None
         self._lang = "am" if _amharic(text) else "en"
         try:
             return self._loop()

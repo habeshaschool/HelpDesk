@@ -197,7 +197,7 @@ def test_dispatch_runs_and_types(monkeypatch):
     sent = []
     monkeypatch.setattr(bot, "_call",
                         lambda m, **kw: sent.append((m, kw)) or {})
-    f = bot._dispatch(CHAT, lambda: "hi")
+    f = bot._dispatch(CHAT, lambda *_: "hi")
     f.result(timeout=5)
     assert sent[0][0] == "sendChatAction"
     assert sent[1][0] == "sendMessage" and sent[1][1]["text"] == "hi"
@@ -212,7 +212,7 @@ def test_same_chat_serializes(monkeypatch):
     barrier = th.Barrier(2)
 
     def work(tag, wait=False):
-        def _():
+        def _(*_args):
             if wait:
                 barrier.wait(timeout=5)
             order.append(tag)
@@ -226,3 +226,50 @@ def test_same_chat_serializes(monkeypatch):
     # both first-tasks ran concurrently; 'c' waited on chat 555's lock
     assert order.index("c") > min(order.index("a"),
                                   order.index("b"))
+
+
+def _intent_call(kind=""):
+    """A chat_full stub that emits a start_posting tool call."""
+    import agent.search as S
+    orig = S.llm.chat_full
+    S.llm.chat_full = lambda *a, **k: {
+        "role": "assistant", "content": "",
+        "tool_calls": [{"function": {
+            "name": "start_posting",
+            "arguments": json.dumps(
+                {"kind": kind} if kind else {})}}]}
+    return orig
+
+
+def test_post_intent_routes_unlinked():
+    """Model heard 'list mine' → unlinked user gets the
+    contact-share prompt, not a search reply."""
+    orig = _intent_call()
+    import agent.search as S
+    try:
+        r = bot._handle(CHAT, "I have a house to rent out")
+    finally:
+        S.llm.chat_full = orig
+    assert "sharing" in r and CHAT in bot._await_login
+
+
+def test_post_intent_known_kind_skips_menu():
+    """Linked user + kind arg → straight into the interview."""
+    uid = store.create_user(phone="0911", password="pw")
+    store.tg_link(CHAT, uid)
+    orig = _intent_call("house_sell")
+    import agent.search as S
+    try:
+        r = bot._handle(CHAT, "I want to sell my villa")
+    finally:
+        S.llm.chat_full = orig
+    assert "Describe it" in r
+    assert CHAT in bot._post
+
+
+def test_post_gate_speaks_amharic():
+    """Amharic intent → Amharic gate + Amharic share button."""
+    r = bot._post_gate(CHAT, "am")
+    assert "ስልክ" in r
+    kb = bot._markups[CHAT]
+    assert "ስልክ" in kb["keyboard"][0][0]["text"]
